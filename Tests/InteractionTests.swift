@@ -1,0 +1,222 @@
+import AppKit
+
+/// Replay of a complete manual test session on the 1280×800 overhead table.
+/// Screen points, cue control and button presses only. No shot-plan calls for the
+/// player's turn, no injected outcomes. The seed reproduces the opponent's play.
+@main struct InputMatch {
+    static func main() throws {
+        let app=NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let root=URL(fileURLWithPath:"Resources")
+        try AudioMixTests.run(root:root)
+        let folder=URL(fileURLWithPath:NSTemporaryDirectory(),isDirectory:true)
+            .appendingPathComponent("baize-controls-"+UUID().uuidString,isDirectory:true)
+        defer {try? FileManager.default.removeItem(at:folder)}
+        var g=Play(journal:Journal(directory:folder),root:root)
+        g.settings.soundLevel=0
+        var o=Overlay(game:g)
+        var checks=0
+        func check(_ expression:Bool,_ message:String,_ line:Int = #line) {
+            if !expression {fatalError("Line \(line): "+message)}
+            checks+=1
+        }
+        func paint(_ w:Int=1280,_ h:Int=800) throws {
+            try autoreleasepool {
+                o.frame=rect(0,0,Double(w),Double(h))
+                _=try TrainingBoard.render(nil,o,w,h)
+                check(g.journal.error==nil,g.journal.error ?? "")
+                for a in o.zones where a.focusable {
+                    check(a.box.minX>=0 && a.box.maxX<=o.w && a.box.minY>=0 && a.box.maxY<=o.h,"out of bounds \(a.action)")
+                    for b in o.zones where a.action != b.action && b.focusable {
+                        let overlap=a.box.intersection(b.box)
+                        check(overlap.isEmpty || overlap.width<2 || overlap.height<2,"\(g.page) \(a.action) overlaps \(b.action)")
+                    }
+                }
+            }
+        }
+        func key(_ k:UInt16,_ fine:Bool=false) {
+            o.press(k,fine:fine);o.releaseKey(k)
+        }
+        func tap(_ x:Double,_ y:Double) {
+            let p=V(x,y)
+            o.pointerBegan(p);o.pointerEnded(p)
+        }
+        func button(_ id:String) throws {
+            try paint()
+            guard let z=o.zones.first(where:{$0.action==id}) else {fatalError("No button \(id) on \(g.page)")}
+            tap(z.box.midX,z.box.midY)
+        }
+        func untilReady() {
+            var ticks=0
+            while g.page == .table && g.motion != .ready && ticks<14_400 {
+                if g.motion == .opponent && g.plan==nil {
+                    let cutoff=Date().addingTimeInterval(20)
+                    while g.plan==nil && Date()<cutoff {RunLoop.main.run(until:Date().addingTimeInterval(0.002))}
+                    check(g.plan != nil,"opponent timed out")
+                }
+                g.tick(1/60);ticks+=1
+            }
+            check(ticks<14_400,"table failed to settle")
+            check(g.season.validate(),"invalid shelf")
+        }
+        func reload() {
+            g.remember()
+            g=Play(journal:Journal(directory:folder),root:root)
+            o=Overlay(game:g)
+            key(36)
+        }
+
+        let oldSettings=Data(#"{"guides":2,"lastGuide":2,"minimap":true,"automaticCut":true,"soundLevel":0.55,"speedAI":1.75,"sensitivity":1,"markedWhite":true,"elevation":0.293}"#.utf8)
+        let legacy=try JSONDecoder().decode(Options.self,from:oldSettings)
+        check(legacy.raisesOnDownDrag && g.settings.raisesOnDownDrag,"legacy and new default pitch")
+        try button("settings");try paint(1000,625)
+        try button("vertical.1")
+        check(Journal(directory:folder).state.options.dragDownRaises==false,"old pitch saved")
+        try button("vertical.0")
+        check(Journal(directory:folder).state.options.dragDownRaises==true,"new pitch saved")
+        try button("crowd");check(!g.settings.crowdEnabled,"crowd muted")
+        try button("crowd");check(g.settings.crowdEnabled,"crowd restored")
+        try button("guide.1");key(53)
+        check(g.settings.guides == .basic,"basic guide")
+        try button("settings");try button("guide.2");key(53)
+        try button("help");try paint(1000,625);key(53)
+        try button("road");try button("format.1")
+        check(g.season.career.full,"full championship")
+        try button("format.0");key(53)
+        try button("ranking");try button("standings");try paint();key(53);key(53)
+        try button("practice");try button("train")
+        key(5);check(g.trial==nil && g.ready,"toggle off")
+        try paint()
+        func dragCue(_ delta:V,_ fine:Bool=false,steps:Int=1) {
+            let p=V(480,320)
+            o.pointerBegan(p,fine:fine)
+            for step in 1...steps {o.pointerMoved(p+delta*(Double(step)/Double(steps)),fine:fine)}
+            o.pointerEnded(p+delta,fine:fine)
+        }
+        let height=g.elevation,yaw=g.shot.yaw
+        dragCue(V(0,40),steps:40)
+        let raised=g.elevation
+        check(raised>height && g.shot.yaw==yaw,"slow downward drag raises only cue view")
+        dragCue(V(0,-40))
+        check(abs(g.elevation-height)<1e-10,"pitch independent of event count")
+        dragCue(V(0,40),true)
+        check(g.elevation>height && g.elevation<raised,"Shift fine pitch")
+        dragCue(V(0,-40),true)
+        dragCue(V(10,2),true)
+        check(abs(g.elevation-height)<1e-10 && abs(g.shot.yaw-yaw-0.00115)<1e-10,"ignore vertical jitter while aiming")
+        dragCue(V(-10,-2),true)
+        g.settings.dragDownRaises=false
+        dragCue(V(0,30))
+        check(g.elevation<height,"reversed pitch")
+        dragCue(V(0,-30))
+        g.settings.dragDownRaises=true
+        check(abs(g.elevation-height)<1e-10 && abs(g.shot.yaw-yaw)<1e-10,"restored aim")
+        key(5);check(g.trial?.pot==5,"straight guide")
+        key(49);untilReady()
+        check(g.active?.lastGrade?.passed==true,"straight")
+        try button("replay");untilReady()
+        check(g.active?.drillShots==1 && g.page == .drillEnd,"no replay scoring")
+        key(15)
+        let pullHeight=g.elevation
+        o.beginPull(V(530,416));o.movePull(V(530,484))
+        check(abs(g.shot.power-68.0/190.0)<1e-10 && g.elevation==pullHeight,"downward right drag controls power only")
+        o.endPull()
+        untilReady();check(g.active?.lastGrade?.passed==true,"manual pull")
+        key(36);key(8);try paint()
+        tap(640,457)
+        check(g.trial?.pot==3,"cut prediction")
+        key(49);untilReady()
+        check(g.active?.lastGrade?.passed==true,"cut")
+        key(53);try button("pick.draw");try button("train");try paint()
+        tap(89,737);tap(559,735);key(49);untilReady()
+        check(g.active?.lastGrade?.passed==true,"draw")
+        key(53);key(53)
+        try button("road");try button("journey");key(8);try paint()
+        let clearance:[(Double,Double,Double,Double,Int)] = [
+            (374,458,544,738,1),(374,321,551,740,0),(372,379,563,742,4),
+            (640,376,521,709,9),(866,400,508,693,5),(1021,377,0,709,3)]
+        for (index,t) in clearance.enumerated() {
+            tap(t.0,t.1);tap(89,t.3)
+            if t.2>0 {tap(t.2,736)}
+            if index==5 {
+                o.pointerBegan(V(882,302),fine:true)
+                o.pointerMoved(V(830,302),fine:true)
+                o.pointerEnded(V(830,302),fine:true)
+            }
+            for _ in 0..<t.4 {key(123)}
+            check(g.trial?.pot != nil,"six-colour prediction \(index)")
+            key(49);untilReady()
+            check(g.frame?.scores[0] == [2,5,9,14,20,27][index],"clearance \(index)")
+            if index==3 {
+                key(53);try button("home");reload()
+                check(g.frame?.run==14 && g.camera == .overhead,"resume break and camera")
+            }
+            try paint()
+        }
+        check(g.season.career.qualified==1 && g.page == .frameEnd,"qualification")
+
+        try button("home");try button("ranking")
+        let m=Match(.ranking,g.season.career.opponent,0,seed:10889513861853195515)
+        g.season.ranking=m
+        try button("compete");key(8);try paint(1000,625);try paint()
+        key(11);try paint();tap(330,432);key(11)
+        let play:[(Double,Double,Double,Int)] = [
+            (930,432,642,0),(1084,531,487,0),(1021,403,534,7),(830,258,0,0),
+            (941,456,565,0),(1029.5,340.5,489,0),(717.9,313.5,512,0),(1096.2,500.7,534,7),
+            (1066,193,493,0),(1016.05,588.36,562,7),(907,170,553,0),(1013.35,191.3,512,0),
+            (1021,376.72,505,7),(889,453.6,506,0),(336.9,594.6,544,6),(874.4,395.58,578,0),
+            (1103.1,350.15,484,0),(1100.4,540.7,486,7),(1012.48,370.65,506,0),(524.2,190,518,0),
+            (1081,312,465,0),(1069,155,495,0),(875.1,185.8,572,0),(601,175,497,0),
+            (1085.3,587,518,0),(885.57,399.6,527,6),(361,600.7,734,0),(372.1,400.1,511,4),
+            (241.9,222.8,550,0),(1021.85,402.78,561,0)]
+        for (i,command) in play.enumerated() {
+            try paint()
+            check(g.ready && g.camera == .overhead,"not player's turn \(i+1)")
+            if command.3>0 {o.press(65535,number:command.3)}
+            tap(command.0,command.1)
+            if command.2>0 {tap(command.2,736)}
+            switch i+1 {
+            case 1:tap(110,709)
+            case 3:for _ in 0..<4 {key(124)}
+            case 18:tap(89,728)
+            case 25:tap(89,733)
+            case 27:key(123,true)
+            default:break
+            }
+            key(49);untilReady()
+            if i==0 {
+                check(m.offeredReplay && m.memo?.ruling.miss==true,"requested replay")
+                try button("replace");untilReady()
+                check(m.frame.scores==[4,0],"preserve penalty")
+                key(53);try button("report");try paint()
+                check(g.page == .report && m.report?.hidden.attempts==2,"live report")
+                key(53);key(53)
+            }
+            if i==2 {check(m.frame.scores==[12,0],"opening red and black")}
+        }
+        check(g.page == .frameEnd && m.frame.scores==[46,45],"complete frame \(m.frame.scores)")
+        check(m.shotSerial==61 && m.high==[13,14],"real match record")
+        check(g.season.career.rating==945 && g.season.career.rank==30,"ranking")
+        let a=m.report!
+        check(a.valid && a.attack.attempts+a.hidden.attempts+a.escape.attempts==31,"all 31 CPU shots classified")
+        check(a.hidden.attempts==8 && a.middle.attempts==6,"tactic totals")
+        check(a.cover.made==2 && a.cover.attempts==2 && a.hidden.made==2 && a.attack.made==13,"actual choice denominators")
+        try button("report");try paint();key(53);key(9);untilReady()
+        check(g.season.career.rankedWins==1 && m.shotSerial==61,"replay does not settle")
+        try button("home");try button("history");try button("report.0");try paint()
+        check(g.reportRecord?.report?.hidden.attempts==8,"saved report")
+        key(53);key(53)
+        try button("practice");try button("pick.solo");try button("train")
+        key(11);try paint()
+        let b=g.frame!.balls[19].p
+        let src=g.lens(1.6).project(xyz(b,Table.r))!*V(1280,800)
+        o.pointerBegan(src);o.pointerMoved(V(700,297));o.pointerEnded(V(700,297));key(11)
+        check((g.frame!.balls[19].p-b).len>0.1,"free practice ball placement")
+        key(8);key(8);key(8)
+        check(g.camera == .cue && g.displayCamera == .cue,"camera cycle")
+        key(53);try button("home")
+        let log=Journal(directory:folder)
+        check(log.state.career.rating==945 && log.state.ranking?.shotSerial==61,"persisted result")
+        print("Input · \(checks) checks · 6-colour break 27 · \(m.shotSerial) strokes · \(m.frame.scores) · 945 points · CPU attacks \(a.attack), safety \(a.hidden), seeking cover \(a.cover).")
+    }
+}

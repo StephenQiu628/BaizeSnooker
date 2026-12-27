@@ -1,0 +1,28 @@
+# Local notes and macOS metadata
+/PRODUCT.md
+.DS_Store
+._*
+__MACOSX/
+*.xcuserstate
+xcuserdata/
+
+# Build outputs and local release archives
+*.app/
+*.dSYM/
+*.zip
+*.dmg
+.build/
+DerivedData/
+.build-*/
+__pycache__/
+*.py[cod]
+
+# Local profiles and development secrets
+season.json
+season.bak
+.env
+.env.*
+*.p12
+*.p8
+*.pem
+*.key
