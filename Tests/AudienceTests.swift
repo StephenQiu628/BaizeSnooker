@@ -112,7 +112,7 @@ import Foundation
                     if result.ruling.points>0 {scores+=1}
                     if let a=result.response {counts[a.rawValue,default:0]+=1}
                     if result.atDrop {times.append(result.early)}
-                    if f.winner != nil || f.scores[1-f.turn]>f.scores[f.turn]+f.remaining+7 {break}
+                    if f.winner != nil || f.computerWouldConcede {break}
                 }
             }
             print(rival.name,total,"shots,",scores,"pots,",counts.values.reduce(0,+),"reactions",counts,

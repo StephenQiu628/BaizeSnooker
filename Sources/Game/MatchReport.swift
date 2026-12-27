@@ -16,15 +16,40 @@ struct Outcome:Codable {
         if success {made+=1}
     }
 }
+/// For this comparison only, require every direct contact to be blocked.
+/// A mere edge obstruction is a rulebook snooker but can be an easy return.
+struct EscapeRecord:Codable {
+    var first=Outcome(),contained=Outcome(),repeatShot=Outcome()
+    var valid:Bool {
+        first.valid && contained.valid && repeatShot.valid && contained.attempts==first.made
+    }
+    mutating func record(_ h:History,after frame:Frame) {
+        let clean=h.ruling.penalty==0
+        if h.frame.retries>0 {repeatShot.record(clean);return}
+        first.record(clean)
+        if clean {
+            contained.record(h.ruling.points>0 || frame.winner != nil || !Opponent.simplePot(frame))
+        }
+    }
+}
 struct MatchReport:Codable {
+    var humanEscapes:EscapeRecord?
+    var rivalEscapes:EscapeRecord?
     var attack=Outcome(),middle=Outcome(),bank=Outcome(),long=Outcome(),clearance=Outcome()
     var tight=Outcome(),hidden=Outcome(),cover=Outcome(),escape=Outcome()
     var valid:Bool {
+        (humanEscapes?.valid ?? true) && (rivalEscapes?.valid ?? true) &&
         [attack,middle,bank,long,clearance,tight,hidden,cover,escape].allSatisfy{$0.valid} &&
         hidden.attempts == tight.attempts && cover.made<=hidden.made && cover.attempts<=hidden.attempts
     }
     mutating func observe(_ h:History,after f:Frame) {
-        guard let tactic=h.stroke.tactic,let choice=h.stroke.choice else {return}
+        if h.frame.fullyBlocked {
+            let player=h.frame.turn==0
+            var record=(player ? humanEscapes:rivalEscapes) ?? EscapeRecord()
+            record.record(h,after:f)
+            if player {humanEscapes=record} else {rivalEscapes=record}
+        }
+        guard h.frame.turn==1,let tactic=h.stroke.tactic,let choice=h.stroke.choice else {return}
         let r=h.ruling
         switch tactic {
         case .direct,.middle,.bank:

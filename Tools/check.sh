@@ -7,8 +7,8 @@ trap '[[ "$t" = /private/tmp/baize-check.???????? ]] && /bin/rm -rf -- "$t"' EXI
 flags=(-swift-version 5 -warnings-as-errors -O -whole-module-optimization -module-cache-path /private/tmp/BaizeSwiftCache)
 core=(Sources/Core/*.swift)
 case "${1:-quick}" in
-    quick) stress=2000; games=2; fixed=100; choices=15 ;;
-    full) stress=250000; games=125; fixed=500; choices=125 ;;
+    quick) stress=2000; games=2; fixed=100; choices=15; layouts=0; escapes=16 ;;
+    full) stress=250000; games=125; fixed=500; choices=125; layouts=2000; escapes=300 ;;
     *) print -u2 'Usage: zsh Tools/check.sh [quick|full]';exit 64 ;;
 esac
 swiftc $flags Sources/Core/{Table,Physics}.swift Tests/PhysicsTests.swift -o "$t/physics"
@@ -28,4 +28,8 @@ swiftc $flags $core Tests/ShotDifficultyTests.swift -o "$t/geometry"
 "$t/geometry" "$fixed" "$choices"
 swiftc $flags $core Sources/Game/*.swift Tests/AudienceTests.swift -o "$t/audience"
 "$t/audience" "$games"
+swiftc $flags $core Sources/Game/*.swift Tests/TargetChoiceTests.swift -o "$t/selection"
+"$t/selection" "$layouts"
+swiftc $flags $core Sources/Game/*.swift Tests/EscapeTests.swift -o "$t/escapes"
+"$t/escapes" "$escapes"
 zsh Tools/input-test.sh

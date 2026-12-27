@@ -57,6 +57,8 @@ extension Overlay {
                 if mode != .off {g.settings.lastGuide=mode}
             }
             g.updateAim()
+        case "escapeGuide":
+            if let option=EscapeGuide(rawValue:i) {g.settings.escapeGuide=option;g.updateAim()}
         case "mini":g.settings.minimap=(i==1)
         case "cut":g.settings.automaticCut=(i==1)
         case "mark":g.settings.markedWhite=(i==1)
@@ -88,7 +90,8 @@ extension Overlay {
             }
         case "guides":
             g.settings.toggleGuides();g.updateAim()
-            g.notice(g.settings.guideOn ? "已开启"+g.settings.guides.title:"引导线已隐藏",1.35)
+            let hint=g.escapeGuide == .firstCushion ? "解球引导至首库":(g.escapeGuide == .hidden ? "本杆按设置隐藏解球引导":"已开启"+g.settings.guides.title)
+            g.notice(g.settings.guideOn ? hint:"引导线已隐藏",1.35)
             g.journal.save()
         case "place":g.placeMode()
         case "resetSpin":if g.ready {g.shot.spin = .zero;g.updateAim()}
@@ -220,6 +223,7 @@ extension Overlay {
                     if let b=near,(b.p-q).len < 0.081 {game.selection=b.id;game.refresh(false);return}
                 }
             } else if game.ready {
+                pressedBall=nil
                 down="_aim"
                 if !fine && game.displayCamera == .cue,let f=game.frame {
                     // A click on a projected ball points at its centre. Holding
@@ -230,8 +234,7 @@ extension Overlay {
                         let v=(q*V(w,h)-p).len
                         let size=(lens.project(xyz(ball.p,Table.r)+lens.right*Table.r).map{(($0-q)*V(w,h)).len} ?? 0)
                         return v<max(9,size+2) ? (ball.id,v):nil
-                    }).min(by:{$0.1<$1.1}) {game.aiming=hit.0}
-                    else {game.aiming=nil}
+                    }).min(by:{$0.1<$1.1}) {pressedBall=hit.0}
                 }
             }
         }
@@ -253,7 +256,7 @@ extension Overlay {
         down="";needsDisplay=true
         if action=="sound" {game.journal.save();return}
         if action=="_aim" && !dragged && game.displayCamera == .cue && !fine,
-           let id=game.aiming,let b=game.frame?.balls[id] { game.aimAt(b.p) }
+           let id=pressedBall,let b=game.frame?.balls[id] { game.aimAt(b.p) }
         if action=="_place" {game.remember()}
         if action.isEmpty || action.hasPrefix("_") || ["power","map","spin"].contains(action) {return}
         if zone(p)==action {
@@ -404,7 +407,7 @@ extension Overlay {
         guard g.ready else {return}
         switch k {
         case 6:heldZoom=true;g.zoom=true;g.refresh()
-        case 48:activate("target")
+        case 48:g.cycleTarget(backwards:fine)
         case 15:activate("undo")
         case 4:activate("hint")
         case 9:activate("replay")

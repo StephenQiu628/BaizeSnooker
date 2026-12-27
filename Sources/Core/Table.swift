@@ -40,6 +40,7 @@ struct StrokeReport: Codable, Equatable {
     var pockets: [Int] = []         // aligned pocket indices
     var rails: [Int] = []           // ball ID for each rail contact
     var time: Double = 0
+    var railsBeforeContact: Int?    // nil before the first hit, or in earlier saves
 }
 struct Impact {
     enum Kind { case ball, rail, pocket }

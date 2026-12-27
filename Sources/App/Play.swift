@@ -48,6 +48,22 @@ final class Play {
     var pickBall=false
     var shot=Shot()
     var aiming:Int?
+    private(set) var aimOrder:[TargetChoice]=[]
+    private var movedBall=false
+    var escapeGuide:EscapeGuide {
+        snookered && freeBall == nil && !cpu ? settings.escapeMode:.normal
+    }
+    var showGuide:Bool {settings.guideOn && escapeGuide != .hidden}
+    var suggestedPocket:Int? {
+        guard ready,showGuide,let id=aiming,let m=active,!m.frame.mustKeepPink,
+              m.drill == nil || m.drill == .solo || m.drill == .lineup || m.drill == .colours,
+              let choice=aimOrder.first(where:{$0.id==id}),let pocket=choice.pocket,
+              nominated == nil || nominated == id else {return nil}
+        let delta=m.frame.balls[id].p-m.frame.balls[0].p
+        guard delta.dot(shot.direction)>0,abs(delta.dot(shot.direction.perp)) < Table.d*1.12 else {return nil}
+        if settings.guides == .paths,trial?.first==id,let actual=trial?.pot {return actual}
+        return pocket
+    }
     var helpIndex=0
     var pull:Double?
     var live:Physics?
@@ -139,7 +155,7 @@ final class Play {
         }
         var l:Lens
         switch displayCamera {
-        case .cue:l = .address(f.balls[0].p,yaw:activeShot.yaw,elevation:elevation,zoom:zoom ? 1.7:1,aspect:aspect)
+        case .cue:l = CuePose(shot:activeShot).address(f.balls,elevation:elevation,zoom:zoom ? 1.7:1,aspect:aspect)
         case .overhead:l = .overhead(aspect:aspect,padding:0.70)
         case .tv:l = .broadcast(aspect:aspect)
         }
@@ -169,7 +185,7 @@ final class Play {
     func remember() {
         if replay==nil {active?.savedCamera=camera}
         if motion == .ready && !cpu && active?.frame.winner==nil && replay==nil && active?.lastGrade==nil {
-            active?.draft=shot;active?.draftColor=nominated;active?.draftFree=freeBall
+            active?.draft=shot;active?.draftColor=nominated;active?.draftFree=freeBall;active?.draftTarget=aiming
         }
         journal.save()
     }
@@ -199,13 +215,13 @@ final class Play {
     func turn() {
         guard let m=active else {return}
         clearMotion()
-        helpIndex=0;nominated=nil;freeBall=nil
+        helpIndex=0;nominated=nil;freeBall=nil;aiming=nil;aimOrder=[];movedBall=false
         status="";statusTime=0
         if m.lastGrade != nil {switchPage(.drillEnd);return}
         if m.frame.winner != nil {switchPage(.frameEnd);return}
         if m.frame.blackChoice == 0 && !m.isPractice {switchPage(.decision);return}
         if let choice=m.frame.blackChoice {m.frame.chooseBlack(choice)}
-        if m.cpuTurn && m.frame.scores[0]-m.frame.scores[1] > m.frame.remaining+7 && m.frame.target != 0 {
+        if m.cpuTurn && m.frame.computerWouldConcede {
             m.frame.concede(1);m.finishFrame();season.recordMatch(m);journal.save()
             referee.frameWon(0,pro:m.rival.proID,done:m.done,option:settings.refereeMode,volume:settings.soundLevel)
             switchPage(.frameEnd);return
@@ -242,9 +258,11 @@ final class Play {
                 }
             }
         } else {
-            shot=Coach.aim(m)
             if m.draft != nil {nominated=m.draftColor;freeBall=m.draftFree}
-            aiming=Coach.targets(m.frame).first
+            aimOrder=Coach.targetChoices(m.frame,free:freeBall)
+            let saved=m.draft == nil ? nil:m.draftTarget
+            aiming=freeBall ?? nominated ?? aimOrder.first(where:{$0.id==saved})?.id ?? aimOrder.first?.id
+            shot=Coach.aim(m,preferred:aiming)
             updateAim()
         }
     }
@@ -252,21 +270,25 @@ final class Play {
         shot.power=clamp(shot.power,0.01,1)
         shot.spin /= max(1,shot.spin.len)
         if !shot.yaw.isFinite {shot.yaw=0}
-        if let f=frame,settings.guideOn && !cpu && motion == .ready && !placing && replay==nil {
-            trial=Prediction(balls:f.balls,shot:shot)
+        if let f=frame,showGuide && !cpu && motion == .ready && !placing && replay==nil {
+            trial=Prediction(balls:f.balls,shot:shot,stopAtFirstRail:escapeGuide == .firstCushion,
+                             extendedKick:active?.drill == .multiRail)
         } else {trial=nil}
         refresh()
     }
-    func cycleTarget() {
-        guard ready,let m=active else {return}
-        let candidates=Coach.targets(m.frame, free:freeBall)
-        guard !candidates.isEmpty else {return}
-        let last=aiming.flatMap{candidates.firstIndex(of:$0)} ?? -1
-        let id=candidates[(last+1)%candidates.count]
-        aimAt(m.frame.balls[id].p)
+    func cycleTarget(backwards:Bool=false) {
+        guard ready,let m=active,!aimOrder.isEmpty else {return}
+        let n=aimOrder.count
+        let last=aiming.flatMap{ball in aimOrder.firstIndex(where:{$0.id==ball})} ?? (backwards ? 0:-1)
+        let position=(last+(backwards ? -1:1)+n)%n
+        let id=aimOrder[position].id
+        let touching=m.frame.touching.contains(id)
+        let target=m.frame.balls[id].p
+        aimAt(touching ? 2*m.frame.balls[0].p-target:target)
         aiming=id
-        if m.frame.target==0 {nominated=id}
-        notice("对准"+Table.names[Table.value(id)]+"中心，微调后出杆",1.8)
+        if m.frame.target==0 && nominated != nil {nominated=id}
+        let detail=touching ? "贴球，向外打":(aimOrder[position].centreVisible ? "微调后出杆":"球心受挡，注意首碰")
+        notice("\(position+1) / \(n)   "+Table.names[Table.value(id)]+" · "+detail,1.6)
     }
     func aimAt(_ p:V) {
         guard let f=frame,ready else {return}
@@ -275,6 +297,11 @@ final class Play {
         shot.yaw=v.yaw
         aiming=f.balls.dropFirst().first(where:{$0.on && (p-$0.p).len<Table.r})?.id
         updateAim()
+        // In the overhead view a cut is aimed at the contact position,
+        // typically outside the object's circle. Keep that choice for Tab.
+        if aiming==nil,let first=trial?.first,trial?.incoming.count==2,aimOrder.contains(where:{$0.id==first}) {
+            aiming=first
+        }
     }
     func assign(_ id:Int?) {
         guard let f=frame,let m=active,!cpu,motion == .ready else {return}
@@ -283,9 +310,14 @@ final class Play {
                   f.target==0 || f.freeBallAvailable && f.balls[i].value != f.target else {return}
             if f.target==0 {nominated=i} else {freeBall=i}
             pickBall=false
+            if freeBall != nil {aimOrder=Coach.targetChoices(f,free:freeBall)}
             aimAt(f.balls[i].p)
             notice((f.target==0 ? "指定彩球":"自由球")+" · "+Table.names[Table.value(i)])
-        } else {freeBall=nil;nominated=nil;pickBall=false}
+        } else {
+            freeBall=nil;nominated=nil;pickBall=false
+            aimOrder=Coach.targetChoices(f)
+            updateAim()
+        }
         m.offeredReplay=false
         refresh()
     }
@@ -294,14 +326,27 @@ final class Play {
         guard let suggestion=Coach.plan(in:m.frame,drill:d,index:helpIndex) else {
             notice("没有稳妥的直接进球线路，可以试试借库或防守。");return
         }
+        if freeBall != nil {aimOrder=Coach.targetChoices(m.frame)}
         nominated=nil;freeBall=nil;shot=suggestion;helpIndex+=1;updateAim()
+        aiming=trial?.first ?? aiming
         notice(d == .safety ? "右塞薄碰 · 观察白球两次吃库":"参考杆法已摆好 · 可继续微调")
     }
     func placeMode() {
         guard let m=active, motion == .ready, !cpu, page == .table,
               m.frame.inHand || m.drill == .solo else {return}
-        if !placing {selection=0;pickBall=false}
-        else {selection=nil}
+        if !placing {selection=0;pickBall=false;movedBall=false}
+        else {
+            selection=nil
+            if movedBall {
+                aimOrder=Coach.targetChoices(m.frame,free:freeBall)
+                aiming=freeBall ?? nominated ?? aimOrder.first?.id
+                if let id=aiming {
+                    let delta=m.frame.balls[id].p-m.frame.balls[0].p
+                    shot.yaw=m.frame.touching.contains(id) ? (-delta).yaw:delta.yaw
+                    if Coach.breakOff(m.frame) && id==15 {shot.yaw += asin(0.43*Table.d/delta.len)}
+                }
+            }
+        }
         placing.toggle();updateAim();remember()
     }
     @discardableResult func move(_ p:V, id:Int) -> Bool {
@@ -318,7 +363,7 @@ final class Play {
         } else {
             guard id==0,m.frame.place(p) else {return false}
         }
-        helpIndex=0;refresh();return true
+        movedBall=true;helpIndex=0;refresh();return true
     }
     func shoot() {
         guard let m=active,ready else {return}
@@ -377,6 +422,7 @@ final class Play {
         if replay != nil {
             camera=returnCamera
             clearMotion()
+            snookered = !m.isPractice && !m.frame.inHand && m.frame.isSnookered()
             switchPage(replayReturn)
             if page == .table {updateAim()}
             return

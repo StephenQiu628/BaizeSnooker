@@ -152,7 +152,7 @@ final class Season:Codable {
             return safe(s.shot) && [s.nominated,s.freeBall].compactMap({$0}).allSatisfy({(16...21).contains($0)})
         }
         for m in [practice,ranking,journey,exhibition].compactMap({$0})+Array(practiceShelf.values) {
-            guard m.report?.valid != false,
+            guard m.report?.valid != false, m.draftTarget.map({(1...21).contains($0)}) ?? true,
                   [m.draftColor,m.draftFree].compactMap({$0}).allSatisfy({(16...21).contains($0)}),
                   m.stats.allSatisfy({ stats in
                 [stats.shots,stats.scores,stats.fouls,stats.centuries,stats.safetyCount,stats.middleCount,stats.bankCount]

@@ -7,6 +7,7 @@ extension Overlay {
         let x=leading, xx=x+521.0, ww=span-521
         let specs:[(String,String,String,[String],Int)]=[
             ("引导线","G 随时开关。走位预测会显示首撞及后续路线。","guide",["关闭","仅瞄准","走位预测"],op.guides.rawValue),
+            ("比赛解球引导","被做斯诺克时，默认只画到白球第一次碰库。练习不受影响。","escapeGuide",["隐藏","到第一库","跟随引导线"],op.escapeMode.rawValue),
             ("球台小地图","显示全台球位，点击地图可以转向。","mini",["关闭","开启"],op.minimap ? 1:0),
             ("出杆后镜头","自动切换会先保留击球画面，再切到全台。","cut",["保持视角","自动切换"],op.automaticCut ? 1:0),
             ("白球标记","白球上的红点随旋转移动，便于练习杆法。","mark",["纯白","显示红点"],op.markedWhite ? 1:0),
@@ -16,8 +17,8 @@ extension Overlay {
             ("现场音效","观众会为难球、精彩攻防和关键得分鼓掌。","sound",[],0),
             ("裁判报分","英语播报单杆分、犯规、罚分、自由球及局末结果。","referee",["关闭","仅比赛","比赛和练习"],op.refereeMode.rawValue),
             ("对手出杆速度","只改变播放速度，计算结果不受影响。","rate",["原速","1.75 倍","3 倍"],op.speedAI==1 ? 0:(op.speedAI==1.75 ? 1:2))]
-        let spacing=60.0
-        let firstY=progressBar.minY-5-Double(specs.firstIndex{$0.2=="sound"} ?? 7)*spacing
+        let spacing=55.0
+        let firstY=progressBar.minY-5-Double(specs.firstIndex{$0.2=="sound"} ?? 8)*spacing
         for (i,row) in specs.enumerated() {
             let y=firstY+Double(i)*spacing
             label(row.0,x,y+10,18,Ink.paper,.semibold)
@@ -40,7 +41,7 @@ extension Overlay {
                            j==row.4 ? .chosen:.secondary,size:15)
                 }
             }
-            if i<specs.count-1 {stroke(x,y+55,span,0,Ink.line.a(0.11))}
+            if i<specs.count-1 {stroke(x,y+50,span,0,Ink.line.a(0.11))}
         }
     }
     func instructions() {
@@ -50,7 +51,7 @@ extension Overlay {
             ("左键拖动",game.settings.raisesOnDownDrag ? "左右瞄准，下拖抬高机位，上拖降低":"左右瞄准，上拖抬高机位，下拖降低"),
             ("方向键 ← →","水平微调，按住可连续转动"),
             ("Shift","拖动微调方向和高度，配合方向键精瞄"),
-            ("Tab  /  Z","切换目标球  /  按住放大"),
+            ("Tab  /  Shift + Tab","按进球难度切换目标，Shift 反向。Z 放大"),
             ("滚轮  /  ↑ ↓","调整力度，也可直接拖动力度条"),
             ("W A S D  /  X","调整白球击点  /  恢复中杆"),
             ("空格  /  右键","按设定力度出杆，或右键下拉后松开"),
@@ -69,7 +70,7 @@ extension Overlay {
         label("第一杆怎么打",xx,top+12,22,Ink.gold,.semibold)
         lines("在单人练习里选直线入门，第一杆已对准。直接按空格出杆。切到俯视图后，点球台可以快速瞄准，按住 Shift 拖动会更精细。",rect(xx,top+48,width,90))
         label("看懂球路",xx,top+157,19,Ink.paper,.semibold)
-        lines("实线是击球方向，金线是目标球路线，白色虚线是白球的预计走位。点左下白球，上方加跟进、下方加回拉，左右加侧旋。",rect(xx,top+181,width,96))
+        lines("每杆后先朝向较容易进袋的球，切角由你微调。金线表示目标球路线，白色虚线表示白球走位。比赛解球默认只画到第一库。",rect(xx,top+181,width,96))
         label("红彩交替，最后清彩",xx,top+289,19,Ink.paper,.semibold)
         for i in 1...7 {
             let cx=xx+21+Double(i-1)*(width-45)/6
@@ -131,7 +132,10 @@ extension Overlay {
             let memo=m.memo
             let first=memo?.report.first.first.map{Table.names[Table.value($0)]} ?? "未碰球"
             let force=memo.map{powerText($0.stroke.shot.power)} ?? "—"
-            label("首碰  \(first)     ·     力度  \(force)     ·     碰库  \(memo?.report.rails.count ?? 0) 次",cx,cy+2,14,Ink.gold,.medium,.center)
+            let report=memo?.report
+            let railInfo=d.isEscape ? "白球首碰前吃库  \(report?.railsBeforeContact ?? report?.rails.count ?? 0) 次"
+                                   : "碰库  \(report?.rails.count ?? 0) 次"
+            label("首碰  \(first)     ·     力度  \(force)     ·     "+railInfo,cx,cy+2,14,Ink.gold,.medium,.center)
             let next=grade.passed && d.index<Drill.allCases.count-1
             button(next ? "nextDrill":"undo",rect(cx-235,cy+55,222,51),next ? "下一项练习":"重打这一杆  R",next ? "arrow.right":"arrow.counterclockwise",.primary)
             button("replay",rect(cx+12,cy+55,222,51),"回放  V","play.rectangle")

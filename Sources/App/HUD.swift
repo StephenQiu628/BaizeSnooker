@@ -5,7 +5,7 @@ extension Overlay {
     var spinCenter:V { V(89,h-91) }
     var spinRadius:Double { 43 }
     var powerBox:NSRect {rect(centerX-251,h-82,351,36)}
-    var progressBar:NSRect {rect(leading+521,head+105+60*7+5,268,37)}
+    var progressBar:NSRect {rect(leading+521,head+99+55*8+5,268,37)}
 
     func miniTable(box:NSRect,balls:[Ball],paths:Prediction?,large:Bool) {
         let scale=min(box.width/(2*Table.l),box.height/(2*Table.w))
@@ -30,6 +30,9 @@ extension Overlay {
             let r=large ? 9.0:3.4
             dot(map(p),r,Ink.deep,Ink.gold.a(0.72),large ? 1.6:0.65)
             if i==paths?.pot && large {dot(map(p),r+6,.clear,Ink.lit.a(0.86),1.4)}
+            else if !large && paths != nil && i==game.suggestedPocket {
+                dot(map(p),r+2.6,.clear,Ink.gold,1.25)
+            }
         }
         if let paths {
             pathLine(paths.incoming.map(map),width:large ? 1.5:1,color:Ink.paper.a(0.91))
@@ -51,7 +54,7 @@ extension Overlay {
         }
     }
     func lineGuide() {
-        guard let guide=game.trial,let f=game.frame,game.settings.guideOn,game.ready else {return}
+        guard let guide=game.trial,let f=game.frame,game.showGuide,game.ready else {return}
         let lens=game.lens(w/h)
         let screen=V(w,h)
         let elevated=game.displayCamera != .cue
@@ -83,6 +86,12 @@ extension Overlay {
                 (game.nominated.map{$0==first} ?? (Table.value(first)>1)):Table.value(first)==f.target)
         }
         let color=legal ? Ink.paper.a(0.90):Ink.warn
+        if elevated,let pocket=game.suggestedPocket,
+           !(game.settings.guides == .paths && guide.pot != nil),
+           let goal=project(Table.pockets[pocket],0) {
+            let size=clamp(radius(Table.pockets[pocket])*2.45,7,34)
+            dot(goal,size,.clear,Ink.gold.a(0.92),1.55)
+        }
         let rCue=radius(f.balls[0].p)
         trace(guide.incoming,color,width:elevated ? 1.35:1.6,offset:rCue+2)
         if let p=guide.ghost,let c=project(p) {
@@ -164,7 +173,10 @@ extension Overlay {
             label(m.bestOf==1 ? "单局":"\(m.frames[0])  –  \(m.frames[1])",centerX,64,15,Ink.muted,.number,.center)
             let diff=f.scores[0]-f.scores[1]
             let gap=diff==0 ? "平分":(diff>0 ? "领先 \(diff)":"落后 \(-diff)")
-            let label2=f.tieBreak ? "重摆黑球":(f.missWarning ? "再次未中将判负":"单杆 \(f.run)   ·   台面 \(f.remaining)   ·   "+gap)
+            let trailing=diff>0 ? 1:0
+            let needed=f.snookersNeeded(by:trailing)
+            let chase=needed>0 ? "   ·   "+(trailing==0 ? "你":"对手")+"约需 \(needed) 杆斯诺克":""
+            let label2=f.tieBreak ? "重摆黑球":(f.missWarning ? "再次未中将判负":"单杆 \(f.run)   ·   台面 \(f.remaining)   ·   "+gap+chase)
             label(label2,centerX,105,14,f.missWarning ? Ink.warn:Ink.paper,.medium,.center)
         }
         if game.page == .table,cueView,game.replay==nil,m.mode == .world,
@@ -172,10 +184,10 @@ extension Overlay {
             scoreboard(draw,m)
         }
         button("camera",rect(w-256,39,114,41),game.displayCamera.title+"  C","camera",.small,size:14)
-        button("guides",rect(w-134,39,105,41),"引导  G",game.settings.guideOn ? "eye":"eye.slash",
-               game.settings.guideOn ? .chosen:.small,size:14)
+        button("guides",rect(w-134,39,105,41),"引导  G",game.showGuide ? "eye":"eye.slash",
+               game.showGuide ? .chosen:.small,size:14)
         if game.settings.minimap && cueView {
-            miniTable(box:smallMap,balls:live,paths:game.settings.guideOn ? game.trial:nil,large:false)
+            miniTable(box:smallMap,balls:live,paths:game.showGuide ? game.trial:nil,large:false)
             if game.ready {tag("map",smallMap,"点选球台方向",false)}
         }
         if game.replay != nil {
@@ -270,9 +282,21 @@ extension Overlay {
         if f.inHand || m.drill == .solo {
             button("place",rect(lead,top ? 151:(choose ? 90:42),120,38),m.drill == .solo ? "摆球  B":"手中球  B","hand.point.up.left",.small,size:14)
         }
-        if !f.touching.isEmpty || f.freeBallAvailable || game.snookered {
-            let note=f.freeBallAvailable ? "可指定自由球":(!f.touching.isEmpty ? "贴球 · 向外打":"斯诺克 · 先解球")
-            label(note,top ? 31:174,top ? (f.inHand ? 211:164):104,14,Ink.gold,.semibold)
+        func cueNote(_ note:String,_ left:Double,_ y:Double) {
+            let width=ceil((note as NSString).size(withAttributes:[.font:Letter.medium.font(14)]).width)+20
+            card(rect(left,y-14,width,28),Ink.deep.a(0.84),7)
+            label(note,left+10,y,14,Ink.gold,.medium)
+        }
+        if f.mustKeepPink && gt.freeBall==nil && !gt.snookered && f.touching.isEmpty {
+            cueNote("先留住粉球 · 争取罚分",top ? 30:133,top ? (f.inHand ? 211:164):104)
+        } else if !f.touching.isEmpty || f.freeBallAvailable || game.snookered {
+            let escape=gt.showGuide && gt.escapeGuide == .firstCushion ? "斯诺克 · 引导至首库":"斯诺克 · 先解球"
+            let note=f.freeBallAvailable ? "可指定自由球":(!f.touching.isEmpty ? "贴球 · 向外打":escape)
+            cueNote(note,top ? 30:133,top ? (f.inHand ? 211:164):104)
+        } else if let pocket=gt.suggestedPocket,let id=gt.aiming,!f.inHand,m.drill != .solo {
+            let destination=["开球区左角袋","开球区右角袋","左中袋","右中袋","黑球端左角袋","黑球端右角袋"][pocket]
+            let suggestion="可选 "+Table.names[Table.value(id)]+" · "+destination
+            cueNote(suggestion,top ? 30:133,top ? 164:101)
         }
         if m.offeredReplay {
             let canRestore=m.memo?.ruling.miss == true
@@ -309,7 +333,7 @@ extension Overlay {
         button("shoot",rect(pb.maxX+38,h-106,175,58),"出杆   空格","arrow.up.right",.primary,size:18)
         if !(m.offeredReplay && !top && game.statusTime>0) {
             let tips=top ? "拖动瞄准    Shift 精调    滚轮调力    按住 Z 放大    Tab 换目标":"点台面瞄准    方向键精调    右键下拉出杆    Tab 换目标"
-            label(tips,centerX+31,h-22,13,gt.pressedShift ? Ink.lit:Ink.muted,.medium,.center)
+            label(gt.pressedShift ? "精调瞄准    Shift + Tab 切回上一颗球":tips,centerX+31,h-22,13,gt.pressedShift ? Ink.lit:Ink.muted,.medium,.center)
         }
         if m.isPractice {
             button("hint",rect(w-242,h-119,101,38),"参考 H","lightbulb",.small,size:14)

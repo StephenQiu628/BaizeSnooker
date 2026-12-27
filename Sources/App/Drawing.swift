@@ -154,6 +154,7 @@ final class Overlay:NSView {
     var zones:[Zone]=[]
     var down=""
     var dragged=false
+    var pressedBall:Int?
     var start=V.zero
     var prev=V.zero
     var original=Shot()

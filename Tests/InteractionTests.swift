@@ -66,10 +66,32 @@ import AppKit
             key(36)
         }
 
+        // Sight over the shaft when it has to clear a cushion or a ball.
+        // The camera must keep the centre line and must not alter the stroke.
+        var railTable=[Ball(0,V(0,-Table.l+Table.r+0.008))]
+        let pose=CuePose(shot:Shot(),withdrawal:0.021)
+        for offset in [0.008,0.030,0.075,0.13,0.36] {
+            railTable[0].p.y = -Table.l+Table.r+offset
+            let lens=pose.address(railTable,elevation:0.209,zoom:1,aspect:1.60)
+            let shaft=pose.basis(railTable)
+            let sample=shaft[0]+shaft[1]*0.28
+            let shaftPixel=lens.project(P3(Double(sample.x),Double(sample.y),Double(sample.z)))!
+            let white=lens.project(xyz(railTable[0].p,Table.r))!
+            check(shaftPixel.y>white.y && abs(white.x-0.5)<1e-9,"unobstructed centre line")
+            check((lens.unproject(white)!-railTable[0].p).len<1e-9,"picking follows raised camera")
+        }
+        let open=pose.address([Ball(0,.zero)],elevation:0.209,zoom:1,aspect:1.6)
+        let behind=pose.address([Ball(0,.zero),Ball(1,V(0,-Table.d-0.006))],elevation:0.209,zoom:1,aspect:1.6)
+        check(open.eye==Lens.address(.zero,yaw:0,elevation:0.209,zoom:1,aspect:1.6).eye &&
+              behind.eye.z>open.eye.z,"preserve normal height and clear a ball behind the cue")
         let oldSettings=Data(#"{"guides":2,"lastGuide":2,"minimap":true,"automaticCut":true,"soundLevel":0.55,"speedAI":1.75,"sensitivity":1,"markedWhite":true,"elevation":0.293}"#.utf8)
         let legacy=try JSONDecoder().decode(Options.self,from:oldSettings)
         check(legacy.raisesOnDownDrag && g.settings.raisesOnDownDrag,"legacy and new default pitch")
         try button("settings");try paint(1000,625)
+        check(legacy.escapeMode == .firstCushion && g.settings.escapeMode == .firstCushion,"existing and new escape guides")
+        try button("escapeGuide.0")
+        check(Journal(directory:folder).state.options.escapeMode == .hidden,"hide special guide")
+        try button("escapeGuide.1")
         try button("vertical.1")
         check(Journal(directory:folder).state.options.dragDownRaises==false,"old pitch saved")
         try button("vertical.0")
@@ -135,6 +157,25 @@ import AppKit
         key(53);try button("pick.draw");try button("train");try paint()
         tap(89,737);tap(559,735);key(49);untilReady()
         check(g.active?.lastGrade?.passed==true,"draw")
+        key(53);try button("pick.kick");try button("train")
+        check(g.ready && g.frame?.fullyBlocked==true && g.trial?.first==19,"no solved escape on entry")
+        key(8);try paint()
+        tap(696,627);key(49);untilReady()
+        check(g.active?.lastGrade?.passed==true && g.active?.memo?.report.railsBeforeContact==1,"manual first cushion")
+        key(15);key(4);check(g.trial?.first==1 && g.trial?.incoming.count==3,"one-rail reference")
+        key(49);untilReady()
+        check(g.active?.lastGrade?.passed==true && g.active?.memo?.report.railsBeforeContact==1,"one cushion drill")
+        try button("nextDrill")
+        check(g.ready && g.active?.drill == .multiRail && g.frame?.fullyBlocked==true,"tight hook drill")
+        key(4);check(g.trial?.first==1 && (g.trial?.incoming.count ?? 0)>=4,"multi-rail reference")
+        key(49);untilReady()
+        check(g.active?.lastGrade?.passed==true && (g.active?.memo?.report.railsBeforeContact ?? 0)>=2,"multiple cushions")
+        key(15);check(g.ready && g.trial?.first==1,"retry a multi-rail escape")
+        key(8);key(5);try paint()
+        tap(175,517);tap(589,736);key(49);untilReady()
+        check(g.active?.lastGrade?.passed==true && g.active?.memo?.report.railsBeforeContact==2 &&
+              g.active?.memo?.report.rails.count==3,"blind two-cushion replay excludes later object rebound")
+        key(15);key(5);key(49);untilReady()
         key(53);key(53)
         try button("road");try button("journey");key(8);try paint()
         let clearance:[(Double,Double,Double,Double,Int)] = [
@@ -169,8 +210,10 @@ import AppKit
         g.season.ranking=m
         try button("compete");key(8);try paint(1000,625);try paint()
         key(11);try paint();tap(330,432);key(11)
+        // Preserve the recorded speed of shot four explicitly. In 1.2.2
+        // it was inherited from the distance to a blocked red (number 4).
         let play:[(Double,Double,Double,Int)] = [
-            (930,432,642,0),(1084,531,487,0),(1021,403,534,7),(830,258,0,0),
+            (930,432,642,0),(1084,531,487,0),(1021,403,534,7),(830,258,494.1474556255935,0),
             (941,456,565,0),(1029.5,340.5,489,0),(717.9,313.5,512,0),(1096.2,500.7,534,7),
             (1066,193,493,0),(1016.05,588.36,562,7),(907,170,553,0),(1013.35,191.3,512,0),
             (1021,376.72,505,7),(889,453.6,506,0),(336.9,594.6,544,6),(874.4,395.58,578,0),
@@ -181,6 +224,14 @@ import AppKit
         for (i,command) in play.enumerated() {
             try paint()
             check(g.ready && g.camera == .overhead,"not player's turn \(i+1)")
+            if i==3 {
+                check(g.aiming==7 && g.suggestedPocket==2,"prefer red 7 for the left middle over red 4")
+                let order=g.aimOrder
+                key(48);check(g.aiming == order[1].id,"next recommendation")
+                key(48,true);check(g.aiming==7,"back to first recommendation")
+                key(48,true);check(g.aiming == order.last?.id,"previous wraps around")
+                key(48);check(g.aiming==7,"forward wraps around")
+            }
             if command.3>0 {o.press(65535,number:command.3)}
             tap(command.0,command.1)
             if command.2>0 {tap(command.2,736)}
@@ -293,6 +344,54 @@ import AppKit
         check(g.season.draw?.full==true && g.season.draw?.rounds[0][0].bestOf==19,"long redraw")
         let saved=Journal(directory:folder)
         check(saved.state.draw==g.season.draw && saved.state.career.rating==945 && saved.state.career.entries==2,"both editions counted once")
+        // Keep these endgames in the test journal, separate from the recorded
+        // full match. Exercise the actual turn transition and pause controls.
+        func staged(_ f:Frame,_ seed:UInt64)->Match {
+            let game=Match(.ranking,Rival("对手",0.84,.safety),0,seed:seed)
+            game.frame=f
+            g.season.ranking=game
+            return game
+        }
+        var chase=Frame(first:1)
+        for id in 1...19 {chase.balls[id].on=false}
+        chase.inHand=false;chase.target=6;chase.scores=[30,0]
+        chase.balls[0]=Ball(0,V(0,-0.6))
+        chase.balls[20]=Ball(20,V(0.35,-0.3))
+        chase.balls[21]=Ball(21,V(0,0.6))
+        let chasing=staged(chase,21)
+        g.begin(chasing)
+        check(g.cpu && g.motion == .opponent && g.page == .table,"three snookers still playable")
+        try paint(1000,625);untilReady()
+        check(chasing.shotSerial==1 && chasing.memo?.stroke.tactic == .safety &&
+              chasing.memo?.stroke.choice?.seeksCover==true && chasing.frame.winner==nil,"CPU seeks cover")
+        chase.scores=[32,0];g.begin(staged(chase,22))
+        check(g.page == .frameEnd && g.frame?.winner==0,"computer concedes beyond three")
+        chase.scores=[0,32];chase.turn=0;g.begin(staged(chase,23))
+        check(g.ready && g.page == .table && g.frame?.winner==nil,"human keeps the choice")
+        check(g.suggestedPocket==nil && g.frame?.mustKeepPink==true,"avoid suggesting frame-losing pot")
+        try paint(1000,625)
+        let blocked=staged(Drill.kick.layout(),24)
+        blocked.draft=Coach.plan(in:blocked.frame,drill:.kick)
+        g.begin(blocked)
+        check(g.snookered && g.trial?.hitsRail==true && g.trial?.first==nil &&
+              g.trial?.incoming.count==2,"no rebound information in a competitive snooker")
+        key(53);try button("settings");try button("escapeGuide.0")
+        check(!g.showGuide && g.trial==nil && g.settings.guideOn,"hide only while snookered")
+        try button("escapeGuide.2");key(53);key(53)
+        check(g.ready && g.trial?.first==1,"optional full rebound")
+        key(5);check(g.trial==nil && g.suggestedPocket==nil,"global guide switch")
+        key(5);key(49);untilReady()
+        check(blocked.report?.humanEscapes?.first.made==1 && blocked.report?.valid==true,"player escape registered")
+        key(53);try button("report");try paint(1000,625)
+        check(g.page == .report,"compare escape attempts")
+        let choice=staged(Drill.lineup.layout(),25)
+        g.begin(choice)
+        key(48);key(124,true)
+        let selected=g.aiming, savedShot=g.shot
+        check(selected==g.aimOrder[1].id && g.ready,"second ball and manual adjustment")
+        reload()
+        check(g.aiming==selected && g.shot==savedShot,"preserve chosen ball and manual direction")
+        key(48,true);check(g.aiming==g.aimOrder[0].id,"return to best choice after resume")
         print("Input · \(checks) checks · 6-colour break 27 · \(m.shotSerial) strokes · \(m.frame.scores) · 945 points · CPU attacks \(a.attack), safety \(a.hidden), seeking cover \(a.cover).")
     }
 }

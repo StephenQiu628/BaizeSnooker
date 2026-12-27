@@ -94,7 +94,16 @@ struct CuePose {
     var withdrawal = 0.0
     var alpha: Double = 1
 
-    func basis(_ balls:[Ball]) -> [F4] {
+    /// When a rail or a ball forces the cue butt up, the eye still needs
+    /// to be above the shaft. Keep the player's preferred height for open
+    /// shots. Picking, guides and the 3D scene all share this same camera.
+    func address(_ balls:[Ball],elevation:Double,zoom:Double,aspect:Double) -> Lens {
+        let axis=shaft(balls).axis
+        let clearance=atan2(axis.z,hypot(axis.x,axis.y))+0.085
+        return Lens.address(balls[0].p,yaw:shot.yaw,elevation:max(elevation,clearance),
+                            zoom:zoom,aspect:aspect)
+    }
+    private func shaft(_ balls:[Ball]) -> (tip:P3,axis:P3,right:P3) {
         let b = balls[0].p
         let along = V.dir(shot.yaw)
         let u = -along.perp
@@ -118,7 +127,11 @@ struct CuePose {
         let rail = max(0.02,min(dx,dy))
         if rail < 1.45 { slope = max(slope, (0.059-tip.z)/rail) }
         let axis = simd_normalize(xyz(-along,min(1.1,slope)))
-        let right = xyz(u)
+        return (tip,axis,xyz(u))
+    }
+
+    func basis(_ balls:[Ball]) -> [F4] {
+        let (tip,axis,right)=shaft(balls)
         let up = simd_cross(axis,right)
         let base = tip + axis*withdrawal
         return [F4(F3(base),Float(alpha)),F4(F3(axis),0),F4(F3(right),0),F4(F3(up),0)]

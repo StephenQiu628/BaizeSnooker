@@ -44,6 +44,7 @@ private struct Stats {
     var guestWins = Rate()
     var coloursFresh = Rate(), coloursContinue = Rate(), coloursAttack = Rate()
     var lateNeeds = Rate()
+    var fullyHidden = Rate(), partial = Rate(), keptSafe = Rate(), noDirect = Rate()
     var stages = [Defence](repeating: Defence(), count: 8)
     var attackingCover = Defence(), returning = Defence()
 
@@ -77,6 +78,8 @@ private struct Stats {
             let legal = f.target == 0 ? Table.value(p.ball) > 1 : f.target == Table.value(p.ball)
             precondition(f.balls[p.ball].on && (legal || p.freeBall == p.ball))
             precondition((0...1).contains(p.shot.power) && p.shot.yaw.isFinite && p.shot.spin.len <= 1.00001)
+            let snooker = !f.inHand && !f.freeBallAvailable && f.isSnookered()
+            let blocked = snooker && !f.hasDirectContact(fullOnly:false)
             let range = (f.balls[p.ball].p - f.balls[0].p).len
             let previous = f.run > 0
             let target = f.target
@@ -92,6 +95,10 @@ private struct Stats {
             }
             let hit = r.points > 0
             foul.add(r.penalty > 0)
+            if blocked {
+                noDirect.add(r.penalty == 0)
+                if r.penalty == 0 {keptSafe.add(hit || f.winner != nil || !Opponent.simplePot(f))}
+            } else if snooker {partial.add(r.penalty == 0)}
             if previous { follow.add(hit) }
             if target >= 2 && !needs {
                 if previous { coloursContinue.add(hit) } else { coloursFresh.add(hit) }
@@ -113,6 +120,7 @@ private struct Stats {
                 let hidden = clean && f.isSnookered()
                 safety.add(contained)
                 hook.add(hidden)
+                fullyHidden.add(hidden && f.fullyBlocked)
                 if needs { lateNeeds.add(hidden) }
                 stages[2 * phase + (decision.seeksCover ? 1 : 0)].record(contained,hidden,r.penalty > 0)
                 if decision.seeksCover { attackingCover.record(contained,hidden,r.penalty > 0) }
@@ -120,7 +128,7 @@ private struct Stats {
             } else { escape.add(r.penalty == 0) }
             count += 1
             shots += 1
-            if f.winner == nil && f.turn != player && f.scores[player] > f.scores[f.turn] + f.remaining + 7 {
+            if f.turn != player && f.computerWouldConcede {
                 f.concede(f.turn)
             }
         }
@@ -139,6 +147,9 @@ private struct Stats {
         print("    colours-new",coloursFresh.label,"continuing",coloursContinue.label,"attacks",coloursAttack.label,
               "snookers-needed",lateNeeds.label)
         print("    safe",safety.label, "hook",hook.label,"escape",escape.label,"fouls",foul.label)
+        print("    completely hidden / safeties",fullyHidden.label,"clean first escapes:",noDirect.label,
+              "contained / clean",keptSafe.label,"clean partial edges:",partial.label)
+        precondition(fullyHidden.hits<=hook.hits && fullyHidden.n==hook.n && keptSafe.n==noDirect.hits)
         precondition(shots == attack.n + safety.n + escape.n)
         precondition(safety.n == returning.safe.n + attackingCover.safe.n)
         precondition(stages.reduce(0) { $0 + $1.hook.n } == safety.n)

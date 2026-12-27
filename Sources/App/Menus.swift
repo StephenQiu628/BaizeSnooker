@@ -19,7 +19,7 @@ extension Overlay {
         var entries:[(String,String,String,String)]=[]
         if let m=pending {entries.append(("resume","继续对局",m.label,"play.fill"))}
         entries += [
-            ("practice","单人练习",pending==nil ? "9 项训练":"\(career.completedDrills.count) / 9","scope"),
+            ("practice","单人练习",pending==nil ? "\(Drill.allCases.count) 项训练":"\(career.completedDrills.count) / \(Drill.allCases.count)","scope"),
             ("ranking","排名赛",game.season.ranking?.done == false ? "对局中":"单局决胜","chart.bar.xaxis"),
             ("road","大师之路",game.season.journey?.done == false ? "对局中":career.worldReady ? "世锦赛":"世锦赛 · 2026","trophy"),
             ("players","名将约战",game.season.exhibition?.done == false ? "对局中":"32 人球员库","person.2.fill")
@@ -59,10 +59,10 @@ extension Overlay {
     func lessons() {
         heading("单人练习",trailing:"已完成  \(career.completedDrills.count) / \(Drill.allCases.count)")
         let x=leading,y=head+111
-        let left=356.0
+        let left=356.0, step=540.0/Double(Drill.allCases.count)
         for (i,d) in Drill.allCases.enumerated() {
             let a="pick."+d.rawValue
-            let b=rect(x,y+Double(i)*60,left,55)
+            let b=rect(x,y+Double(i)*step,left,step-5)
             let selected=d == game.selectedDrill
             let color=selected ? Ink.gold:Ink.paper
             if selected || hover==a {card(b,selected ? Ink.gold.a(0.124):Ink.paper.a(0.061),8)}
@@ -85,7 +85,7 @@ extension Overlay {
         if let tries=career.attempts[d.rawValue] { label("已练 \(tries) 次",w-x,y+25,14,Ink.muted,.regular,.right) }
         label(d.objective,xx,y+67,16,Ink.muted,.medium,width:ww)
         let f=d.layout()
-        if trialCache[d]==nil,let s=Coach.plan(in:f,drill:d) {trialCache[d]=Prediction(balls:f.balls,shot:s)}
+        if trialCache[d]==nil,let s=Coach.plan(in:f,drill:d) {trialCache[d]=Prediction(balls:f.balls,shot:s,extendedKick:d == .multiRail)}
         let map=rect(xx+4,y+106,ww-8,276)
         miniTable(box:map,balls:f.balls,paths:trialCache[d],large:true)
         lines(d.tip,rect(xx,y+409,ww,60),15,Ink.muted)
@@ -207,7 +207,7 @@ extension Overlay {
             label("占比",left+col,y,14,Ink.muted,.medium,.right)
             for (i,item) in values.enumerated() {
                 let a=item.1
-                let line=y+64+Double(i)*65
+                let line=y+52+Double(i)*51
                 label(item.0,left,line,16,Ink.paper,.medium)
                 label(a.attempts>0 ? "\(a.made) / \(a.attempts)":"—",left+col-91,line,16,Ink.muted,.number,.right)
                 label(fraction(a.made,a.attempts),left+col,line,17,a.attempts>0 ? Ink.paper:Ink.dim,.number,.right)
@@ -217,16 +217,31 @@ extension Overlay {
                 }
             }
         }
-        stroke(xx-43,y-10,0,507)
+        stroke(xx-43,y-10,0,328)
         breakdown(x,"进攻",[("全部进攻得分",summary.attack),("中袋命中",summary.middle),("翻袋命中",summary.bank),
                            ("远台得分",summary.long),("清彩阶段进攻得分",summary.clearance)])
         breakdown(xx,"防守与解球",[("未留下简单球",summary.tight),("全部防守中做成斯诺克",summary.hidden),
                                   ("主动藏球中做成斯诺克",summary.cover),("解球未犯规",summary.escape)])
-        lines("远台按白球到目标球相距半张台以上统计。中袋和翻袋要把选定的球打进预定袋口，翻袋还要先碰库。各项可能重合。",rect(x,y+382,col,105),15,Ink.muted,6)
-        lines("前两项按全部防守计算。第三项只看出杆前决定藏球的防守。做成斯诺克时，至少一颗非目标球挡住了每颗合法目标球的至少一侧极限薄边。",rect(xx,y+317,col,121),15,Ink.muted,6)
-        lines("简单球指距离较短、角度合适的直攻机会。防守犯规、进球或结束一局时，前两项均不记成功。",rect(xx,y+429,col,88),15,Ink.muted,6)
+        lines("远台指白球到目标球相距半张台以上。中袋、翻袋看指定球和目标袋，翻袋还须先碰库。",rect(x,y+290,col,52),14,Ink.muted,4)
+        lines("前两项按全部防守计算。即使还能直碰，只要每颗目标球至少有一侧极薄边被非目标球挡住，也算斯诺克。",rect(xx,y+245,col,83),14,Ink.muted,4)
+        stroke(x,y+349,span,0)
+        label("完全被挡时的解球",x,y+383,20,Ink.gold,.semibold)
+        let columns=[x+span*0.40,x+span*0.70,x+span]
+        for (i,title) in ["首杆解出","首杆解出后没漏简单球","复位后解出"].enumerated() {
+            label(title,columns[i],y+383,15,Ink.muted,.medium,.right)
+        }
+        let players=[summary.humanEscapes ?? EscapeRecord(),summary.rivalEscapes ?? EscapeRecord()]
+        for (i,record) in players.enumerated() {
+            let row=y+426+Double(i)*39
+            label(i==0 ? "你":rival,x,row,16,Ink.paper,.medium,width:218)
+            for (j,item) in [record.first,record.contained,record.repeatShot].enumerated() {
+                let value=item.attempts==0 ? "—":"\(item.made) / \(item.attempts)    "+fraction(item.made,item.attempts)
+                label(value,columns[j],row,16,item.attempts==0 ? Ink.dim:Ink.paper,.number,.right)
+            }
+        }
+        label("仅计完全不能直碰的球位，排除手中球和自由球。合法解到才算解出，复位后的每次尝试单列。",x,y+507,14,Ink.muted,.medium)
         stroke(x,y+535,span,0)
-        label("本场电脑选手的实际出杆记录，含所有已打局。没有尝试的项目记为 —。",x,y+567,14,Ink.dim,.medium)
+        label("上方为对手本场表现，下方对比双方解球。没有记录的项目显示为 —。",x,y+567,14,Ink.dim,.medium)
         button("back",rect(w-x-125,y+545,125,41),"返回","arrow.uturn.backward",.link,size:15)
     }
 }

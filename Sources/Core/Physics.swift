@@ -314,6 +314,7 @@ struct Physics {
         let e = Self.ballRestitution
         var normal = (1+e) * speed/2
         if a.id == 0 && report.first.isEmpty {
+            report.railsBeforeContact = report.rails.count
             report.first.append(b.id)
             // Handle a split hit symmetrically. Solve the coupled 2×2 normal
             // impulse system when the cue strikes two objects at the same time.

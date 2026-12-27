@@ -43,7 +43,14 @@ enum AudioMixTests {
         sample.frame=blocked
         sample.report.first=[19]
         sample.ruling=blocked.apply(sample.report,balls:blocked.balls)
-        precondition(blocked.freeBallAvailable)
+        precondition(blocked.freeBallAvailable && sample.ruling.miss)
+        reviewCall(["Foul and a miss","Judd Trump, five","Free ball"],blocked)
+        // Same wrong contact with penalty points needed. No replacement.
+        blocked=sample.frame
+        blocked.scores=[0,blocked.remaining+1]
+        sample.frame=blocked
+        sample.ruling=blocked.apply(sample.report,balls:blocked.balls)
+        precondition(blocked.freeBallAvailable && !sample.ruling.miss)
         reviewCall(["Foul","Judd Trump, five","Free ball"],blocked)
         game.referee.warn(option:.off,volume:0.5)
         precondition(calls.count==3)

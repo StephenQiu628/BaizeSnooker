@@ -27,6 +27,10 @@ struct Frame: Codable, Equatable {
     private(set) var tieBreak = false
     /// Winner of the draw, while the choice of striker remains open.
     private(set) var blackChoice: Int?
+    // Count only returns to an unchanged setup. This is distinct from the
+    // three-miss warning which requires an available full-ball contact.
+    private var restoredAttempts: Int?
+    var retries: Int { clamp(restoredAttempts ?? 0,0,99) }
     private var fullMissCount = 0
     private var repeatAllowed = false
     private var replacementAllowed = false
@@ -42,7 +46,8 @@ struct Frame: Codable, Equatable {
     var missWarning: Bool { fullMissCount >= 2 && winner == nil }
 
     /// Maximum in one visit, including a nominated free ball if available.
-    var remaining: Int {
+    var remaining: Int {availablePoints(for:turn,usingFreeBall:true)}
+    private func availablePoints(for player:Int,usingFreeBall:Bool) -> Int {
         if winner != nil { return 0 }
         var reds = 0, colours = 0, top = 0
         for b in balls where b.on && b.id > 0 {
@@ -51,8 +56,35 @@ struct Frame: Codable, Equatable {
                 top = max(top, b.value)
             }
         }
-        let bonus = freeBallAvailable ? (target == 1 ? 1 + top : target) : 0
-        return (1 + top) * reds + colours + (target == 0 ? top : 0) + bonus
+        let table = (1+top)*reds+colours
+        guard player==turn else {return table}
+        let bonus = usingFreeBall && freeBallAvailable ? (target == 1 ? 1 + top : target) : 0
+        return table + (target == 0 ? top : 0) + bonus
+    }
+
+    /// Estimate in standard foul values. Black, an in-off or a free ball
+    /// may be worth more. Clearing for a tie keeps a re-spotted black alive.
+    /// Only the incoming player can use their own free ball or colour bonus.
+    func snookersNeeded(by player:Int,usingFreeBall:Bool=true) -> Int {
+        guard winner == nil, target != 7, (0...1).contains(player) else {return 0}
+        let available=availablePoints(for:player,usingFreeBall:usingFreeBall)
+        let deficit=max(0,scores[1-player]-scores[player]-available)
+        let penalty=max(4,target)
+        return (deficit+penalty-1)/penalty
+    }
+
+    /// An ordinary pot on the last pink can leave only black with a
+    /// deficit over seven. A nominated free ball would be re-spotted.
+    var mustKeepPink:Bool {
+        target==6 && balls.indices.contains(21) && balls[21].on &&
+            snookersNeeded(by:turn,usingFreeBall:false)>0
+    }
+
+    /// This is the computer player's sporting decision, never a referee
+    /// ruling. A human may always continue while the frame is still live.
+    var computerWouldConcede:Bool {
+        guard winner == nil, target != 0, run == 0, !freeBallAvailable else {return false}
+        return snookersNeeded(by:turn)>3
     }
 
     private func on(_ b: Ball) -> Bool {
@@ -111,6 +143,7 @@ struct Frame: Codable, Equatable {
             target = prior.target
             inHand = prior.inHand
             fullMissCount = previousFullMiss ? prior.fullMissCount + 1 : 0
+            restoredAttempts = min(99,prior.retries+1)
         }
         run = 0
         freeBallAvailable = false
@@ -128,6 +161,7 @@ struct Frame: Codable, Equatable {
         repeatAllowed = false
         replacementAllowed = false
         fullMissCount = 0
+        restoredAttempts = nil
     }
 
     /// Every distinct potted ball counts once. The report records event order;
@@ -205,6 +239,7 @@ struct Frame: Codable, Equatable {
         replacementAllowed = false
         previousFullMiss = false
         fullMissCount = 0
+        restoredAttempts = nil
         var outcome = Ruling()
         if let free, foul == nil, pots.isEmpty, countObjects > 2,
            snookeredByFreeBall(free) {
@@ -230,12 +265,14 @@ struct Frame: Codable, Equatable {
             run = 0
             turn = other
             target = nextTarget()
-            // A computer cannot judge intent. Call a miss when a direct line
-            // existed, subject to the points-needed and repeated-miss rules.
+            // WPBSA §3.14. A direct path is the mandatory case. For a full
+            // block we approximate best endeavour conservatively: first
+            // demonstrate a legal cushion route on the original layout. A
+            // failed search does not establish that a player could do better.
             if !firstOK && !lastBlack {
                 let before = abs(was.scores[0] - was.scores[1]) <= was.remaining
                 let after = abs(scores[0] - scores[1]) <= remaining
-                if was.fullMissCount > 0 || (before && after && was.hasDirectContact(fullOnly: false)) {
+                if was.fullMissCount > 0 || (before && after && was.canRequireContact) {
                     outcome.miss = true
                     previousFullMiss = was.fullMissCount > 0 || was.hasDirectContact(fullOnly: true)
                     if was.missWarning && previousFullMiss {
@@ -423,7 +460,17 @@ struct Frame: Codable, Equatable {
         return true
     }
 
-    private func hasDirectContact(fullOnly: Bool) -> Bool {
+    var fullyBlocked: Bool {
+        !inHand && !freeBallAvailable && winner == nil && isSnookered() && !hasDirectContact(fullOnly:false)
+    }
+
+    private var canRequireContact: Bool {
+        if hasDirectContact(fullOnly:false) { return true }
+        guard !inHand, isSnookered() else { return false }
+        return !CushionSearch(balls:balls,target:target).routes(proofOnly:true).isEmpty
+    }
+
+    func hasDirectContact(fullOnly: Bool) -> Bool {
         for b in balls where on(b) {
             let sees: (V) -> Bool = { start in
                 let v = b.p - start

@@ -1,6 +1,6 @@
 import Foundation
 
-/// Standalone referee regression suite. Build with Table.swift and Rules.swift.
+/// Standalone referee regression suite. Build with Sources/Core/*.swift.
 /// Use -D GAME_PHYSICS and Physics.swift to exercise real collision reports too.
 @main
 struct RulesTests {
@@ -212,7 +212,7 @@ struct RulesTests {
         check(f.isSnookered(), "one blocker")
         check(Frame.isSnookered(balls:f.balls, target:1) && !Frame.isSnookered(balls:[],target:1),
               "shared planner visibility")
-        check(!hit(&f, []).miss && f.freeBallAvailable, "no direct route")
+        check(hit(&f, []).miss && f.freeBallAvailable, "verified indirect contact, also entitled to play a free ball")
         check(hit(&f, [19], [19], free:19).points == 1 && f.target == 0 && f.balls[19].on,
               "free ball nominated red")
         let forced = setup([0:V(0,-0.7),1:V(0,0.7),2:V(0,0),19:V(-0.3,0)])
@@ -355,6 +355,7 @@ struct RulesTests {
         for _ in 0..<250 {
             var f = Frame(first:Int(random()*2),seed:state)
             for _ in 0..<250 where f.winner == nil {
+                if let choice=f.blackChoice {check(f.chooseBlack(choice),"decide a re-spotted black before play")}
                 let prior = f
                 let active = f.balls.filter { $0.on && $0.id != 0 }.map(\.id)
                 let on = active.filter { f.target == 0 ? $0 > 15 : Table.value($0) == f.target }
@@ -377,7 +378,10 @@ struct RulesTests {
                     check(!f.balls.prefix(b.id).contains { $0.on && (b.p-$0.p).len < Table.d-1e-9 },
                           "spotted balls never overlap")
                 }
-                if r.penalty > 0 && f.winner == nil && random() < 0.3 {
+                if r.penalty > 0 && f.blackChoice != nil {
+                    check(prior.target == 7 && f.tieBreak && f.scores[0] == f.scores[1],"foul levelled the scores")
+                    check(!f.requestReplay(from:prior,restore:false),"a re-spotted black supersedes replay")
+                } else if r.penalty > 0 && f.winner == nil && random() < 0.3 {
                     let replace = r.miss && random() < 0.5
                     let scored = f.scores
                     check(f.requestReplay(from:prior, restore:replace), "replay offered")

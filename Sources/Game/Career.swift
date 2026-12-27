@@ -105,6 +105,9 @@ enum Guide:Int,Codable,CaseIterable {
     case off, basic, paths
     var title:String { ["关闭","瞄准线","走位预测"][rawValue] }
 }
+enum EscapeGuide:Int,Codable {
+    case hidden, firstCushion, normal
+}
 enum Camera:Int,Codable,CaseIterable {
     case cue, overhead, tv
     var title:String { ["击球","俯视","转播"][rawValue] }
@@ -115,6 +118,8 @@ struct Options:Codable {
     var refereeMode:RefereeMode {referee ?? .all}
     var guides:Guide = .paths
     var lastGuide:Guide = .paths
+    var escapeGuide:EscapeGuide?
+    var escapeMode:EscapeGuide {escapeGuide ?? .firstCushion}
     var minimap=true
     var automaticCut=true
     var soundLevel=0.55
@@ -257,6 +262,7 @@ final class Match:Codable {
     var draft:Shot?
     var draftColor:Int?
     var draftFree:Int?
+    var draftTarget:Int?
     var savedCamera:Camera?
     var recorded=false
     var frameCounted:Bool?
@@ -287,7 +293,7 @@ final class Match:Codable {
         resetTable()
     }
     func resetTable() {
-        frameCounted=false;draftColor=nil;draftFree=nil;requestedByCPU=nil
+        frameCounted=false;draftColor=nil;draftFree=nil;draftTarget=nil;requestedByCPU=nil
         memo=nil;pending=nil;draft=nil;lastGrade=nil;drillShots=0;offeredReplay=false
         if let roundSkill,let id=rival.proID,let pro=Pro.byID(id) {
             frameStartSerial=shotSerial
@@ -327,7 +333,7 @@ final class Match:Codable {
             if let grade=lastGrade {ruling.message=grade.reason}
         } else {
             stats[before.turn].add(history)
-            if before.turn==1 {
+            if before.turn==1 || before.fullyBlocked {
                 var recap=report ?? MatchReport()
                 recap.observe(history,after:frame)
                 report=recap
@@ -337,27 +343,37 @@ final class Match:Codable {
         // Stronger opponents may put the striker back in after a called
         // miss. The referee alone determines if replacement is permitted.
         requestedByCPU=false
-        if !isPractice && before.turn==0 && frame.winner==nil && ruling.miss &&
-           rival.skill>=0.43 && !frame.freeBallAvailable && !Opponent.simplePot(frame) {
-            if frame.requestReplay(from:before,restore:true) {
+        if !isPractice && before.turn==0 && frame.winner==nil && ruling.penalty>0 && rival.skill>=0.43 {
+            if ruling.miss && !frame.freeBallAvailable && !Opponent.simplePot(frame) &&
+               frame.requestReplay(from:before,restore:true) {
                 requestedByCPU=true
                 ruling.message += " · 对手要求复位重打"
+            } else if Opponent.returnSnooker(frame) && frame.requestReplay(from:before,restore:false) {
+                requestedByCPU=true
+                ruling.message=ruling.message.replacingOccurrences(of:" · 自由球",with:"")
+                ruling.message += " · 对手让你从现位继续打"
             }
         }
         memo=history;memo?.ruling=ruling
         shotSerial+=1
-        pending=nil;draft=nil;draftColor=nil;draftFree=nil
-        offeredReplay = !isPractice && frame.winner==nil && ruling.penalty>0 && before.turn==1
+        pending=nil;draft=nil;draftColor=nil;draftFree=nil;draftTarget=nil
+        // Keep the player's own sight line for a requested repeat so a
+        // previous attempt can be adjusted by hand. No trajectory is solved.
+        if requestedByCPU == true && frame.retries>0 {
+            draft=stroke.shot
+            draftColor=stroke.nominated
+        }
+        offeredReplay = !isPractice && frame.winner==nil && frame.blackChoice==nil && ruling.penalty>0 && before.turn==1
         if frame.winner != nil {finishFrame()}
     }
     func askAgain(restore:Bool) -> Bool {
         guard offeredReplay,let previous=memo,frame.requestReplay(from:previous.frame,restore:restore) else {return false}
-        draft=nil;draftColor=nil;draftFree=nil;offeredReplay=false
+        draft=nil;draftColor=nil;draftFree=nil;draftTarget=nil;offeredReplay=false
         return true
     }
     func retryPractice() {
         guard isPractice,let h=memo else {return}
-        frame=h.frame;draft=h.stroke.shot;lastGrade=nil
+        frame=h.frame;draft=h.stroke.shot;draftTarget=nil;lastGrade=nil
         memo=nil;pending=nil;drillShots=max(0,drillShots-1)
     }
 }
