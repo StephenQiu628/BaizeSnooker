@@ -1,13 +1,14 @@
 import Foundation
 
 enum GameMode:String,Codable {
-    case practice, ranking, ladder, world
+    case practice, ranking, ladder, world, exhibition
     var title:String {
         switch self {
         case .practice:return "单人练习"
         case .ranking:return "排名赛"
         case .ladder:return "资格挑战"
         case .world:return "世界锦标赛"
+        case .exhibition:return "名将约战"
         }
     }
 }
@@ -49,6 +50,7 @@ struct Rival:Codable,Equatable {
     var skill:Double
     var style:Style
     var rating:Int = 0
+    var proID:Int?
     var level:String {
         switch skill {
         case ..<0.26:return "俱乐部"
@@ -62,10 +64,14 @@ struct Rival:Codable,Equatable {
     init(_ name:String,_ skill:Double,_ style:Style,_ rating:Int=0) {
         self.name=name;self.skill=skill;self.style=style;self.rating=rating
     }
+    init(_ pro:Pro) {
+        self.init(pro.name,pro.skill,pro.style)
+        proID=pro.id
+    }
 }
 
-// All rivals are original characters. Values are simulation parameters,
-// not real-world rankings, odds, or statistics from individual players.
+// Qualifiers, local rankings and the legacy fixed campaign use fictional rivals.
+// Skills are gameplay parameters, not measured statistics or odds.
 enum Tour {
     static let qualifiers = [Rival("陆平",0.20,.balanced),Rival("许衡",0.33,.long),Rival("雷恩",0.43,.position)]
     static let qualifyingNames=["清彩考验","三红争夺","六红决胜"]
@@ -91,6 +97,7 @@ enum Tour {
         case .ladder: return qualifyingNames[stage]
         case .ranking: return ["海港公开赛","山城经典赛","河畔杯","金叶公开赛","滨海挑战赛","天际杯"][stage%6]
         case .practice:return "练习场"
+        case .exhibition:return mode.title
         }
     }
 }
@@ -256,6 +263,10 @@ final class Match:Codable {
     var lastGrade:Grade?
     var drillShots=0
     var shotSerial=0
+    // Present only in a drawn championship. The seed and baseline keep a
+    // given frame's opponent stable across suspensions and checkpoint retries.
+    var roundSkill:Double?
+    var frameStartSerial:Int?
     var drillStart:Frame?
     var offeredReplay=false
     var requestedByCPU:Bool?
@@ -266,15 +277,19 @@ final class Match:Codable {
     var cpuTurn:Bool {!isPractice && frame.turn==1 && frame.winner == nil}
     var sequence:UInt64 {seed &+ UInt64(shotSerial) &* 0x9E3779B97F4A7C15}
     init(_ mode:GameMode, _ rival:Rival, _ stage:Int, _ bestOf:Int=1,
-         drill:Drill?=nil,seed:UInt64 = UInt64.random(in:1...UInt64.max)) {
+         drill:Drill?=nil,seed:UInt64 = UInt64.random(in:1...UInt64.max),roundSkill:Double?=nil) {
         self.mode=mode;self.rival=rival;self.stage=stage;self.bestOf=bestOf
-        self.seed=seed;self.drill=drill
+        self.seed=seed;self.drill=drill;self.roundSkill=roundSkill
         frame=Frame(seed:seed)
         resetTable()
     }
     func resetTable() {
         frameCounted=false;draftColor=nil;draftFree=nil;requestedByCPU=nil
         memo=nil;pending=nil;draft=nil;lastGrade=nil;drillShots=0;offeredReplay=false
+        if let roundSkill,let id=rival.proID,let pro=Pro.byID(id) {
+            frameStartSerial=shotSerial
+            rival.skill=WorldDraw.frameSkill(roundSkill,pro:pro,seed:seed,frame:frames[0]+frames[1])
+        }
         if let drill {
             frame=drill.layout(seed:seed)
             drillStart=frame

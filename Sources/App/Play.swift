@@ -2,6 +2,7 @@ import Foundation
 import simd
 
 enum Page:Equatable {
+    case players, bracket, newWorld, newChallenge
     case home, practice, ranking, road, table, paused, settings, help, history, standings, report, warning, decision, drillEnd, frameEnd
 }
 enum Motion {case ready, opponent, windup, travel, resting}
@@ -23,6 +24,12 @@ final class Play {
     var page:Page = .home
     var backTo:Page = .home
     var lastMenu:Page = .home
+    let portraits:PortraitBank
+    var selectedPro=16
+    var playerSource:Page = .home
+    var bracketSource:Page = .road
+    var drawRound=0
+    var nextFull=false
     var reportFrom:Page = .paused
     var reportRecord:Record?
     var seeksCover=false
@@ -140,6 +147,7 @@ final class Play {
     }
     init(journal:Journal, root:URL) {
         self.journal=journal
+        self.portraits=PortraitBank(root:root)
         self.audio=MatchAudio(root:root)
         audio.volume=settings.soundLevel
         elevation=settings.elevation
@@ -197,7 +205,7 @@ final class Play {
         if m.frame.blackChoice == 0 && !m.isPractice {switchPage(.decision);return}
         if let choice=m.frame.blackChoice {m.frame.chooseBlack(choice)}
         if m.cpuTurn && m.frame.scores[0]-m.frame.scores[1] > m.frame.remaining+7 && m.frame.target != 0 {
-            m.frame.concede(1);m.finishFrame();season.career.recordMatch(m);journal.save()
+            m.frame.concede(1);m.finishFrame();season.recordMatch(m);journal.save()
             switchPage(.frameEnd);return
         }
         switchPage(.table)
@@ -220,7 +228,8 @@ final class Play {
             let f=m.frame, s=m.sequence, rival=m.rival
             delayedSeed=s
             DispatchQueue.global(qos:.userInitiated).async { [weak self] in
-                let decision=Opponent.decision(frame:f,skill:rival.skill,style:rival.style,seed:s)
+                let decision=Opponent.decision(frame:f,skill:rival.skill,style:rival.style,seed:s,
+                                               profile:rival.proID.flatMap{Pro.byID($0)?.profile})
                 DispatchQueue.main.async { [weak self] in
                     guard let self,self.delayedSeed==s,self.active===m,self.motion == .opponent else {return}
                     let plan=decision.plan
@@ -449,7 +458,7 @@ final class Play {
         if motion != .ready && motion != .opponent {skip()}
         if m.frame.winner != nil {return}
         clearMotion()
-        m.frame.concede(0);m.finishFrame();season.career.recordMatch(m)
+        m.frame.concede(0);m.finishFrame();season.recordMatch(m)
         journal.save();switchPage(.frameEnd)
     }
     func gameOver() -> Bool { active?.done ?? false }

@@ -1,0 +1,39 @@
+# 球员肖像与署名 / Player portrait credits
+
+下列照片来自 Wikimedia Commons，著作权与许可分别归各自的作者。照片为不改动文件内容的 Commons 缩略图，游戏在显示时按人像位置缩放并以圆形遮罩取景。所有照片均随游戏离线提供。球员姓名、照片及赛事实况资料的使用不代表任何球员、赛事或摄影师参与制作或认可本游戏。
+
+Wikimedia Commons thumbnails are bundled byte-for-byte. The interface scales and masks a portion of each photograph for display. Each image retains its individual license linked below. Any adapted view of a share-alike work is offered under the same license as the source. No endorsement is implied.
+
+| 文件 | 球员 | 摄影与署名 | 原图与来源 | 授权 |
+| --- | --- | --- | --- | --- |
+| 1.jpg | 赵心童 | Daniel King | [Zhao Xintong at the World Snooker Green Carpet Ceremony 2026.jpg](https://commons.wikimedia.org/wiki/File:Zhao_Xintong_at_the_World_Snooker_Green_Carpet_Ceremony_2026.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 2.jpg | 贾德·特鲁姆普 | Anne-Marie Forker | [Judd Trump May 2015 (cropped).jpg](https://commons.wikimedia.org/wiki/File:Judd_Trump_May_2015_%28cropped%29.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 3.jpg | 凯伦·威尔逊 | Daniel King | [Kyren Wilson at the World Snooker Green Carpet Ceremony 2026.jpg](https://commons.wikimedia.org/wiki/File:Kyren_Wilson_at_the_World_Snooker_Green_Carpet_Ceremony_2026.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 4.jpg | 尼尔·罗伯逊 | DerHexer, Wikimedia Commons, CC-by-sa 4.0 | [Neil Robertson at Snooker German Masters (DerHexer) 2015-02-05 02 (cropped).jpg](https://commons.wikimedia.org/wiki/File:Neil_Robertson_at_Snooker_German_Masters_%28DerHexer%29_2015-02-05_02_%28cropped%29.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 5.jpg | 约翰·希金斯 | Daniel King | [John Higgins at the World Snooker Green Carpet Ceremony 2026 (cropped).jpg](https://commons.wikimedia.org/wiki/File:John_Higgins_at_the_World_Snooker_Green_Carpet_Ceremony_2026_%28cropped%29.jpg) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| 6.jpg | 马克·威廉姆斯 | Martin Rulsch, Wikimedia Commons , CC BY-SA 4.0 | [Mark Williams at Snooker German Masters (Martin Rulsch) 2014-01-30 05 (cropped).jpg](https://commons.wikimedia.org/wiki/File:Mark_Williams_at_Snooker_German_Masters_%28Martin_Rulsch%29_2014-01-30_05_%28cropped%29.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 7.jpg | 马克·塞尔比 | DerHexer, Wikimedia Commons, CC-by-sa 4.0 | [Mark Selby at Snooker German Masters (DerHexer) 2015-02-08 16 (cropped).jpg](https://commons.wikimedia.org/wiki/File:Mark_Selby_at_Snooker_German_Masters_%28DerHexer%29_2015-02-08_16_%28cropped%29.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 8.jpg | 肖恩·墨菲 | Daniel King | [Shaun Murphy at the World Snooker Green Carpet Ceremony 2026.jpg](https://commons.wikimedia.org/wiki/File:Shaun_Murphy_at_the_World_Snooker_Green_Carpet_Ceremony_2026.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 9.jpg | 肖国栋 | DerHexer, Wikimedia Commons, CC-by-sa 4.0 | [Xiao Guodong at Snooker German Masters (DerHexer) 2015-02-04 04 (cropped).jpg](https://commons.wikimedia.org/wiki/File:Xiao_Guodong_at_Snooker_German_Masters_%28DerHexer%29_2015-02-04_04_%28cropped%29.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 10.jpg | 吴宜泽 | Daniel King | [Wu Yize at the World Snooker Green Carpet Ceremony 2026.jpg](https://commons.wikimedia.org/wiki/File:Wu_Yize_at_the_World_Snooker_Green_Carpet_Ceremony_2026.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 11.jpg | 巴里·霍金斯 | Andrej146 | [Barry Hawkins 2025 (cropped).jpg](https://commons.wikimedia.org/wiki/File:Barry_Hawkins_2025_%28cropped%29.jpg) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 12.jpg | 罗尼·奥沙利文 | DerHexer, Wikimedia Commons, CC-by-sa 4.0 | [Ronnie O’Sullivan at Snooker German Masters (DerHexer) 2015-02-06 07 (cropped).jpg](https://commons.wikimedia.org/wiki/File:Ronnie_O%E2%80%99Sullivan_at_Snooker_German_Masters_%28DerHexer%29_2015-02-06_07_%28cropped%29.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 13.jpg | 克里斯·韦克林 | Daniel King | [Chris Wakelin at the World Snooker Green Carpet Ceremony 2026.jpg](https://commons.wikimedia.org/wiki/File:Chris_Wakelin_at_the_World_Snooker_Green_Carpet_Ceremony_2026.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 14.jpg | 马克·艾伦 | BennyOnTheLoose | [Mark Allen with English Open trophy 2025.jpg](https://commons.wikimedia.org/wiki/File:Mark_Allen_with_English_Open_trophy_2025.jpg) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| 15.jpg | 斯佳辉 | Andrej146 | [Si Jiahui 2026 (3).jpg](https://commons.wikimedia.org/wiki/File:Si_Jiahui_2026_%283%29.jpg) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 16.jpg | 丁俊晖 | Kroome111 | [Ding Junhui 2025 Masters.jpg](https://commons.wikimedia.org/wiki/File:Ding_Junhui_2025_Masters.jpg) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| 17.jpg | 利亚姆·海菲尔德 | BennyOnTheLoose | [Liam Highfield 2025.jpg](https://commons.wikimedia.org/wiki/File:Liam_Highfield_2025.jpg) | [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| 18.jpg | 大卫·吉尔伯特 | DerHexer, Wikimedia Commons, CC-by-sa 4.0 | [David Gilbert at Snooker German Masters (DerHexer) 2015-02-04 08.jpg](https://commons.wikimedia.org/wiki/File:David_Gilbert_at_Snooker_German_Masters_%28DerHexer%29_2015-02-04_08.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 19.jpg | 周跃龙 | Andrej146 | [Zhou Yuelong at 2025 German Masters.jpg](https://commons.wikimedia.org/wiki/File:Zhou_Yuelong_at_2025_German_Masters.jpg) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 20.jpg | 范争一 | Andrej146 | [Fan Zhengyi at 2025 German Masters.jpg](https://commons.wikimedia.org/wiki/File:Fan_Zhengyi_at_2025_German_Masters.jpg) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 21.jpg | 阿里·卡特 | BennyOnTheLoose | [Ali Carter 2026 English Open.jpg](https://commons.wikimedia.org/wiki/File:Ali_Carter_2026_English_Open.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 24.jpg | 庞俊旭 | Andrej146 | [Pang Junxu (2).jpg](https://commons.wikimedia.org/wiki/File:Pang_Junxu_%282%29.jpg) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 25.jpg | 斯坦·穆迪 | Lee Vilenski | [2025 British Open (snooker) (65868).jpg](https://commons.wikimedia.org/wiki/File:2025_British_Open_%28snooker%29_%2865868%29.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 26.jpg | 张安达 | Andrej146 | [Zhang Anda (cropped 2).jpg](https://commons.wikimedia.org/wiki/File:Zhang_Anda_%28cropped_2%29.jpg) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 27.jpg | 马修·史蒂文斯 | Bill da Flute | [Matthew Stevens PHC 2016-1.jpg](https://commons.wikimedia.org/wiki/File:Matthew_Stevens_PHC_2016-1.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| 28.jpg | 安东尼·科瓦尔斯基 | Andrej146 | [Antoni Kowalski 2025 (cropped).jpg](https://commons.wikimedia.org/wiki/File:Antoni_Kowalski_2025_%28cropped%29.jpg) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+| 29.jpg | 杰克·琼斯 | Bill da Flute | [Jak Jones PHC 2016-1.jpg](https://commons.wikimedia.org/wiki/File:Jak_Jones_PHC_2016-1.jpg) | [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) |
+| 31.jpg | 侯赛因·瓦菲 | BennyOnTheLoose | [Hossein Vafaei at the 2023 Masters.jpg](https://commons.wikimedia.org/wiki/File:Hossein_Vafaei_at_the_2023_Masters.jpg) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| 32.jpg | 加里·威尔逊 | Andrej146 | [Gary Wilson 2025 (3) (cropped).jpg](https://commons.wikimedia.org/wiki/File:Gary_Wilson_2025_%283%29_%28cropped%29.jpg) | [CC0](https://creativecommons.org/publicdomain/zero/1.0/) |
+
+贺国强、利亚姆·普伦和雷佩凡在游戏中使用姓名徽标。

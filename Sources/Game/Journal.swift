@@ -10,6 +10,8 @@ final class Season:Codable {
     var practiceShelf:[String:Match]=[:]
     var ranking:Match?
     var journey:Match?
+    var exhibition:Match?
+    var draw:WorldDraw?
     var last:GameMode?
     init(){schema=1}
     subscript(_ mode:GameMode)->Match? {
@@ -17,6 +19,7 @@ final class Season:Codable {
             switch mode {
             case .practice:return practice
             case .ranking:return ranking
+            case .exhibition:return exhibition
             default:return journey
             }
         }
@@ -24,13 +27,43 @@ final class Season:Codable {
             switch mode {
             case .practice:practice=newValue
             case .ranking:ranking=newValue
+            case .exhibition:exhibition=newValue
             default:journey=newValue
             }
         }
     }
     var resumable:Match? {
         if let last, let m=self[last], !m.done, m.lastGrade == nil {return m}
-        return [journey,ranking,practice].compactMap{$0}.first(where:{ !$0.done && $0.lastGrade == nil })
+        return [journey,ranking,exhibition,practice].compactMap{$0}.first(where:{ !$0.done && $0.lastGrade == nil })
+    }
+
+    // A 1.0 championship has no bracket. Finish the original fixed path
+    // without rewriting historical opponents, scores or progress.
+    var legacyWorld:Bool {draw==nil && career.joined && career.round<5}
+
+    @discardableResult func drawWorld(seed:UInt64 = .random(in:1...UInt64.max))->WorldDraw {
+        if let draw {return draw}
+        return redrawWorld(seed:seed)
+    }
+
+    /// An explicit new edition. The caller confirms abandonment beforehand.
+    @discardableResult func redrawWorld(seed:UInt64 = .random(in:1...UInt64.max))->WorldDraw {
+        let next=WorldDraw(seed:seed,full:career.full)
+        career.joined=true;career.round=0;career.entries+=1
+        journey=nil;draw=next
+        if last == .world || last == .ladder {last=nil}
+        return next
+    }
+
+    /// Changing the chosen name never discards a live invitational.
+    /// On explicit confirmation the UI clears exhibition before calling.
+    func challenge(_ id:Int)->Match {
+        last = .exhibition
+        if let exhibition,!exhibition.done {return exhibition}
+        let pro=Pro.byID(id) ?? Pro.all[0]
+        let m=Match(.exhibition,Rival(pro),0)
+        exhibition=m
+        return m
     }
     func stage(_ mode:GameMode,drill:Drill?=nil)->Match {
         let m:Match
@@ -45,18 +78,27 @@ final class Season:Codable {
             }
             m=Match(.practice,Rival("练习",0,.balanced),0,drill:drill ?? .straight)
         case .ranking:m=Match(.ranking,career.opponent,career.played)
+        case .exhibition:return challenge(exhibition?.rival.proID ?? 1)
         case .ladder:
             let i=min(career.qualified,2)
             m=Match(.ladder,Tour.qualifiers[i],i)
         case .world:
-            if !career.joined || career.round==5 {
-                career.joined=true;career.round=0;career.entries+=1
+            if let journey,journey.mode == .world,!journey.done {m=journey}
+            else if legacyWorld {
+                let i=career.round
+                m=Match(.world,Tour.world[i],i,career.bestOf)
+            } else {
+                if draw==nil || career.round==5 {redrawWorld()}
+                m=draw!.begin(career.round)
             }
-            let i=career.round
-            m=Match(.world,Tour.world[i],i,career.bestOf)
         }
         self[mode]=m;last=mode
         return m
+    }
+    func recordMatch(_ m:Match) {
+        guard !m.recorded,self[m.mode] === m else {return}
+        if m.mode == .world {draw?.update(m)}
+        career.recordMatch(m)
     }
     func settle(_ m:Match, result:Physics, stroke:Stroke) {
         m.resolve(result,stroke)
@@ -65,11 +107,11 @@ final class Season:Codable {
                 career.attempts[d.rawValue,default:0]+=1
                 if grade.passed && !career.completedDrills.contains(d.rawValue) {career.completedDrills.append(d.rawValue)}
             }
-        } else {career.recordMatch(m)}
+        } else {recordMatch(m)}
     }
     func restorePending() -> Bool {
         var changed=false
-        for m in [practice,ranking,journey].compactMap({$0})+Array(practiceShelf.values) {
+        for m in [practice,ranking,journey,exhibition].compactMap({$0})+Array(practiceShelf.values) {
             guard let stroke=m.pending else {continue}
             var sim=Physics(balls:m.frame.balls,shot:stroke.shot)
             sim.finish()
@@ -86,6 +128,7 @@ final class Season:Codable {
                 .allSatisfy({(0...1_000_000_000).contains($0)}),
               career.attempts.values.allSatisfy({(0...1_000_000_000).contains($0)}),
               journey.map({$0.mode == .ladder || $0.mode == .world}) ?? true,
+              exhibition.map({$0.mode == .exhibition && $0.bestOf==1 && $0.stage==0 && $0.rival.proID != nil}) ?? true,
               ranking.map({$0.mode == .ranking}) ?? true,practice.map({$0.mode == .practice}) ?? true,
               practiceShelf.allSatisfy({$0.value.isPractice && $0.key == $0.value.drill?.rawValue}),
               career.recent.allSatisfy({$0.frames.count==2 && ($0.report?.valid ?? true)}),
@@ -108,7 +151,7 @@ final class Season:Codable {
             }
             return safe(s.shot) && [s.nominated,s.freeBall].compactMap({$0}).allSatisfy({(16...21).contains($0)})
         }
-        for m in [practice,ranking,journey].compactMap({$0})+Array(practiceShelf.values) {
+        for m in [practice,ranking,journey,exhibition].compactMap({$0})+Array(practiceShelf.values) {
             guard m.report?.valid != false,
                   [m.draftColor,m.draftFree].compactMap({$0}).allSatisfy({(16...21).contains($0)}),
                   m.stats.allSatisfy({ stats in
@@ -129,7 +172,13 @@ final class Season:Codable {
                       r.pockets.allSatisfy({(0...5).contains($0)}) else {return false}
             }
             if m.mode == .ladder && m.stage>=3 || m.mode == .world && m.stage>=5 || (m.drill != nil) != m.isPractice {return false}
+            if let id=m.rival.proID {
+                guard (m.mode == .world || m.mode == .exhibition),(1...32).contains(id),Pro.byID(id) != nil else {return false}
+            }
+            if m.mode != .world && (m.roundSkill != nil || m.frameStartSerial != nil) {return false}
         }
+        if let draw {return draw.valid(career:career,journey:journey)}
+        if journey?.rival.proID != nil || journey?.roundSkill != nil || journey?.frameStartSerial != nil {return false}
         return true
     }
 }

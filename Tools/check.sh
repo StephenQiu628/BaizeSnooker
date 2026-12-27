@@ -17,6 +17,10 @@ swiftc $flags -D GAME_PHYSICS -D STRESS_RULES $core Tests/RulesTests.swift -o "$
 "$t/rules"
 swiftc $flags $core Sources/Game/*.swift Tests/GameTests.swift -o "$t/game"
 "$t/game"
+for test in ProTests WorldDrawTests; do
+    swiftc $flags $core Sources/Game/*.swift "Tests/$test.swift" -o "$t/$test"
+    "$t/$test"
+done
 swiftc $flags $core Tests/OpponentTests.swift -o "$t/opponent"
 "$t/opponent" "$games" career
 if [[ "${1:-quick}" == full ]]; then "$t/opponent" 200 duel; fi

@@ -21,10 +21,11 @@ extension Overlay {
         entries += [
             ("practice","单人练习",pending==nil ? "9 项训练":"\(career.completedDrills.count) / 9","scope"),
             ("ranking","排名赛",game.season.ranking?.done == false ? "对局中":"单局决胜","chart.bar.xaxis"),
-            ("road","大师之路",game.season.journey?.done == false ? "对局中":career.worldReady ? "世锦赛":"资格挑战","trophy")
+            ("road","大师之路",game.season.journey?.done == false ? "对局中":career.worldReady ? "世锦赛":"世锦赛 · 2026","trophy"),
+            ("players","名将约战",game.season.exhibition?.done == false ? "对局中":"32 人球员库","person.2.fill")
         ]
         let width=356.0
-        var rowY = y + 134
+        var rowY = y + (pending==nil ? 134:112)
         for (i,e) in entries.enumerated() {
             let hot=hover==e.0 || keyboard==e.0
             let first=i==0
@@ -41,7 +42,7 @@ extension Overlay {
             label(e.2,rect.maxX-53,rect.midY+1,14,first ? Ink.deep.a(0.75):Ink.muted,.medium,.right,width:133)
             icon(first ? "arrow.right":"chevron.right",V(rect.maxX-26+(hot ? 3:0),rect.midY),first ? 20:15,tint)
             tag(e.0,rect,e.1)
-            rowY += first ? 77:61
+            rowY += first ? 72:60
         }
         let foot=h-60
         let b=rect(x-13,foot-23,349,46)
@@ -148,69 +149,6 @@ extension Overlay {
             ladderRow(i,rect(x+Double(i/16)*(width+64),y+Double(i%16)*35,width,34),small:true)
         }
     }
-    func journey() {
-        heading("大师之路",trailing:"世锦赛冠军  \(career.titles)  次")
-        let x=leading,y=head+109
-        let existing=game.season.journey.flatMap{$0.done ? nil:$0}
-        let champ=career.round==5 && career.joined
-        let inWorld = existing.map{$0.mode == .world} ?? career.worldReady
-        let i=existing?.stage ?? (inWorld ? (champ ? 0:career.round):career.qualified)
-        let rivalNow=existing?.rival ?? (inWorld ? Tour.world[i]:Tour.qualifiers[i])
-        let rowWidth=494.0
-        let total=(career.full ? Tour.complete:Tour.compact)
-        label("晋级路线",x,y+15,21,Ink.paper,.semibold)
-        label(career.qualified<3 && career.worldReady ? "排名直通":"每轮获胜后保存进度",x+rowWidth,y+15,14,Ink.muted,.regular,.right)
-        var offset=y+66
-        for idx in 0..<8 {
-            if idx==3 {
-                stroke(x,offset-21,rowWidth,0)
-                label("世界锦标赛",x+1,offset+5,15,Ink.gold,.semibold)
-                offset+=44
-            }
-            let e=idx<3 ? idx:idx-3
-            let isCurrent = !champ && idx==(inWorld ? 3+i:i)
-            let won = idx<3 ? idx<career.qualified : e<career.round
-            let skipped = idx<3 && !won && career.worldReady
-            let row=rect(x-5,offset-18,rowWidth+11,49)
-            let ty=row.midY
-            let stage=idx<3 ? Tour.qualifyingNames[e]:Tour.rounds[e]
-            let rival=idx<3 ? Tour.qualifiers[e]:Tour.world[e]
-            let color=isCurrent ? Ink.gold : (won ? Ink.paper:Ink.muted)
-            if isCurrent {card(row,Ink.gold.a(0.13),8)}
-            let symbol=won ? "checkmark.circle.fill":(skipped ? "forward.end":"circle")
-            if isCurrent {icon("arrow.right",V(x+18,ty),18,Ink.gold)}
-            else {icon(symbol,V(x+18,ty),15,won ? Ink.green:Ink.dim)}
-            label(stage,x+44,ty,16,color,.medium,width:121)
-            label(rival.name,x+188,ty,16,color,.medium)
-            label(rival.style.title,x+293,ty,14,color,.regular)
-            label(skipped ? "直通":(idx<3 ? "单局":Tour.format(total[e])),x+rowWidth-11,ty,14,color,.medium,.right)
-            offset+=55
-        }
-        let xx=x+rowWidth+87,width=span-rowWidth-87
-        stroke(xx-43,y,0,535)
-        label(champ ? "卫冕挑战":(inWorld ? "世锦赛 · \(Tour.rounds[i])":Tour.qualifyingNames[i]),
-              xx,y+15,22,Ink.paper,.semibold)
-        label(Tour.format(existing?.bestOf ?? (inWorld ? total[i]:1)),xx+width,y+15,15,Ink.muted,.medium,.right)
-        rival(rivalNow,xx,y+90,width)
-        if let m=existing {
-            label("局分  \(m.frames[0]) – \(m.frames[1])     当前比分  \(m.frame.scores[0]) – \(m.frame.scores[1])",xx,y+269,17,Ink.gold,.semibold)
-        } else {
-            let msg=champ ? "再赢五轮，向下一个世界冠军发起冲击。":(inWorld ? "失利后可从本轮重试。局间和击球后自动保存。":"通过三场挑战，或在排名赛进入前 16 名。")
-            label(msg,xx,y+269,15,Ink.muted,.regular,width:width)
-        }
-        let locked=career.joined && !champ
-        label("正赛赛制",xx,y+336,15,Ink.paper,.semibold)
-        if locked { label("本届已确定",xx+width,y+336,13,Ink.dim,.medium,.right) }
-        for j in 0...1 {
-            let box=rect(xx+Double(j)*(width+12)/2,y+362,(width-12)/2,44)
-            let chosen=career.full == (j==1)
-            button("format.\(j)",box,j==0 ? "快速赛制":"完整长局制",nil,
-                   chosen ? .chosen:.secondary,size:15,enabled:!locked || chosen)
-        }
-        label(total.map(String.init).joined(separator:"  /  ")+"  局，过半获胜",xx,y+437,14,Ink.muted)
-        button("journey",rect(xx,y+486,244,55),existing != nil ? "继续比赛":(champ ? "开启新一届":inWorld ? "进入正赛":"开始挑战"),
-               "play.fill",.primary,size:18)
-    }
     func history() {
         heading("生涯记录",trailing:"本地球手  ·  第 \(career.rank) 名")
         let x=leading,y=head+128
@@ -244,8 +182,8 @@ extension Overlay {
             }
             let win=r.frames[0]>r.frames[1]
             label(win ? "胜":"负",x,cy,17,win ? Ink.green:Ink.warn,.semibold)
-            label(r.mode.title+" · "+r.label,x+49,cy,16,Ink.muted)
-            label(r.rival,x+410,cy,16,Ink.paper,.medium)
+            label(r.mode == .exhibition ? r.label:r.mode.title+" · "+r.label,x+49,cy,16,Ink.muted)
+            label(r.rival,x+410,cy,16,Ink.paper,.medium,width:187)
             label("\(r.frames[0]) – \(r.frames[1])",x+640,cy,16,Ink.paper,.number,.center)
             label("\(r.highest)",x+813,cy,16,Ink.paper,.number,.center)
             label(r.mode == .ranking ? signed(r.delta):"—",x+span-7,cy,16,r.delta>0 ? Ink.green:Ink.muted,.number,.right)

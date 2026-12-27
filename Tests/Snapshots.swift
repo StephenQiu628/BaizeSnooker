@@ -7,7 +7,7 @@ import MetalKit
         app.setActivationPolicy(.prohibited)
         app.appearance=NSAppearance(named:.darkAqua)
         let root=URL(fileURLWithPath:"Resources")
-        let arena=try Arena(root:root,device:MTLCreateSystemDefaultDevice()!)
+        let arena=try MTLCreateSystemDefaultDevice().map{try Arena(root:root,device:$0)}
         let folder=URL(fileURLWithPath:"/private/tmp/baize-gallery-\(getpid())",isDirectory:true)
         defer { try? FileManager.default.removeItem(at:folder) }
         let g=Play(journal:Journal(directory:folder),root:root)
@@ -27,6 +27,9 @@ import MetalKit
         g.selectedDrill = .bank;try shoot("bank")
         g.switchPage(.ranking);try shoot("ranking")
         g.switchPage(.road);try shoot("career")
+        g.switchPage(.players);try shoot("players");try shoot("playersSmall",1000,625)
+        for p in Pro.all {g.selectedPro=p.id;try shoot("pro"+String(p.id))}
+        g.switchPage(.newWorld);try shoot("welcome")
         g.switchPage(.standings);try shoot("standings")
         g.switchPage(.settings);try shoot("settings")
         g.switchPage(.help);try shoot("help")
@@ -48,5 +51,16 @@ import MetalKit
         g.season.career.qualified=3;g.season.career.round=4;g.season.career.joined=true
         try shoot("finals")
         g.start(.world);g.active!.frame.target=0;g.pickBall=true;try shoot("nominate")
+        g.exit(to:.road)
+        g.season.redrawWorld(seed:202612)
+        try shoot("world")
+        overlay.openDraw(from:.road)
+        try shoot("draw");try shoot("drawSmall",1000,625)
+        g.start(.world);try shoot("versus");g.pause();try shoot("worldPause")
+        g.concede();try shoot("worldResult")
+        overlay.openDraw(from:.frameEnd)
+        for i in 0..<5 {g.drawRound=i;try shoot("results"+String(i))}
+        g.exit(to:.road);try shoot("retry")
+        g.switchPage(.players);g.selectedPro=12;try shoot("playerInWorld")
     }
 }

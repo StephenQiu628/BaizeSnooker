@@ -162,7 +162,8 @@ struct GameTests {
                     log = try reopen(log)
                 }
                 var m = log.state.stage(.world)
-                check(m.bestOf == best && m.stage == stage && m.rival == Tour.world[stage], "round format")
+                check(m.bestOf == best && m.stage == stage && m.rival.proID != nil &&
+                      m.rival.proID == log.state.draw?.opponent(stage)?.id, "round format and drawn opponent")
                 check(log.state.career.entries == edition+1 && log.state.career.joined, "one entry per edition")
                 let previous = log.state.career.visits
                 // Take every match to its decider, alternating the breaker.
@@ -188,7 +189,7 @@ struct GameTests {
                 check(log.state.career.round == stage+1 && log.state.career.titles == edition+(stage==4 ? 1:0),
                       "advance and award only after final")
                 let once = try data(log.state)
-                log.state.career.recordMatch(m)
+                log.state.recordMatch(m)
                 try check(data(log.state) == once, "round and title credited once")
                 log = try reopen(log)
             }
@@ -507,7 +508,7 @@ struct GameTests {
     static func main() {
         do {
             let root = URL(fileURLWithPath:"/private/tmp",isDirectory:true)
-                .appendingPathComponent("baize-game-tests-"+UUID().uuidString,isDirectory:true)
+                .appendingPathComponent("baize-tour-game-tests-"+UUID().uuidString,isDirectory:true)
             try fm.createDirectory(at:root,withIntermediateDirectories:false)
             defer {
                 do { try fm.removeItem(at:root) }

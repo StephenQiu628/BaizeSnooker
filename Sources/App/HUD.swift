@@ -153,7 +153,10 @@ extension Overlay {
             card(panel,Ink.deep.a(0.91),8,Ink.line)
             card(rect(centerX-57,40,114,49),Ink.panel,6)
             label("你",left.x,65,18,f.turn==0 ? Ink.gold:Ink.paper,.semibold,.center)
-            label(m.rival.name,right.x,65,18,f.turn==1 ? Ink.gold:Ink.paper,.semibold,.center,width:91)
+            if let id=m.rival.proID,let p=Pro.byID(id) {
+                headshot(id,V(centerX+140,65),33,ring:f.turn==1 ? Ink.gold:Ink.line)
+                label(p.short,centerX+194,65,16,f.turn==1 ? Ink.gold:Ink.paper,.semibold,.center,width:67)
+            } else {label(m.rival.name,right.x,65,18,f.turn==1 ? Ink.gold:Ink.paper,.semibold,.center,width:91)}
             if f.turn==0 {dot(V(panel.minX+18,65),3.7,Ink.gold)}
             else {dot(V(panel.maxX-18,65),3.7,Ink.gold)}
             label("\(f.scores[0])",centerX-92,64,26,Ink.paper,.number,.center)
@@ -163,6 +166,10 @@ extension Overlay {
             let gap=diff==0 ? "平分":(diff>0 ? "领先 \(diff)":"落后 \(-diff)")
             let label2=f.tieBreak ? "重摆黑球":(f.missWarning ? "再次未中将判负":"单杆 \(f.run)   ·   台面 \(f.remaining)   ·   "+gap)
             label(label2,centerX,105,14,f.missWarning ? Ink.warn:Ink.paper,.medium,.center)
+        }
+        if game.page == .table,cueView,game.replay==nil,m.mode == .world,
+           let draw=game.season.draw {
+            scoreboard(draw,m)
         }
         button("camera",rect(w-256,39,114,41),game.displayCamera.title+"  C","camera",.small,size:14)
         button("guides",rect(w-134,39,105,41),"引导  G",game.settings.guideOn ? "eye":"eye.slash",
@@ -217,6 +224,27 @@ extension Overlay {
             card(rect(centerX-len*0.5,ypos-17,len,35),Ink.deep.a(0.87),17)
             label(game.status,centerX,ypos,15,game.status.contains("罚") ? Ink.warn:Ink.paper,.medium,.center,width:len-26)
         }
+    }
+
+    // Rotate the scorebug only between shots. No timer or banner covers the
+    // aiming line, and watching the draw never advances the game clock.
+    func scoreboard(_ draw:WorldDraw,_ m:Match) {
+        let other=draw.rounds[m.stage].filter{!$0.hasPlayer}
+        let box=rect(133,39,208,42)
+        card(box,hover=="draw" ? Ink.panel:Ink.deep.a(0.86),8,hover=="draw" ? Ink.gold:Ink.line)
+        if other.isEmpty {
+            icon("trophy",V(184,60),17,Ink.gold)
+            label("世锦赛签表",202,60,15,Ink.paper,.semibold)
+        } else {
+            let tie=other[(m.shotSerial/3)%other.count]
+            let names=tie.ids.compactMap{Pro.byID($0)?.short}
+            guard names.count==2 else {return}
+            let marker=tie.done ? "完场":"其他球桌"
+            label(marker+"  ·  查看签表",box.midX,51,11.5,Ink.gold,.medium,.center)
+            let score="\(names[0])   \(tie.frames[0]) – \(tie.frames[1])   \(names[1])"
+            label(score,box.midX,68,13.5,Ink.paper,.semibold,.center,width:188)
+        }
+        tag("draw",box,"世锦赛签表")
     }
 
     func speedName(_ s:Double)->String {String(format:s == 1.75 ? "%.2f×":"%.0f×",s)}

@@ -11,6 +11,10 @@ extension Overlay {
             if g.page == .help || g.page == .settings {g.journal.save();g.switchPage(g.backTo)}
             else if g.page == .standings {g.switchPage(.ranking)}
             else if g.page == .history {g.switchPage(g.lastMenu)}
+            else if g.page == .players {g.switchPage(g.playerSource)}
+            else if g.page == .bracket {g.switchPage(g.bracketSource)}
+            else if g.page == .newWorld {g.switchPage(.road)}
+            else if g.page == .newChallenge {g.switchPage(.players)}
             else if g.page == .report {g.switchPage(g.reportFrom);g.reportRecord=nil}
             else {g.exit()}
         case "resume": if let m=g.season.resumable {g.begin(m)}
@@ -35,10 +39,7 @@ extension Overlay {
             } else {g.reportRecord=nil}
             g.reportFrom=g.page;g.switchPage(.report)
         case "standings":g.switchPage(.standings)
-        case "journey":
-            let current=g.season.journey
-            if let current,!current.done {g.begin(current)}
-            else {g.start(career.worldReady ? .world:.ladder)}
+        case "journey":enterChampionship()
         case "format":
             if !career.joined || career.round==5 {g.season.career.full=(i==1);g.journal.save()}
         case "settings","help":
@@ -115,9 +116,10 @@ extension Overlay {
             guard let m=g.active else {break}
             if !m.done {m.resetTable();g.turn();g.remember()}
             else if m.mode == .ranking {g.exit(to:.ranking)}
+            else if m.mode == .exhibition {g.begin(g.season.challenge(m.rival.proID ?? g.selectedPro))}
             else if m.frames[0]>m.frames[1] {g.exit(to:.road)}
             else {g.start(m.mode,fresh:true)}
-        default:break
+        default:championshipAction(op,i)
         }
         if g.page == .settings {g.journal.save()}
         g.refresh(g.page != .table || op == "camera")
@@ -344,6 +346,13 @@ extension Overlay {
         if k==53 {esc();return}
         let g=game
         if g.page != .table {
+            if g.page == .bracket && (k==123 || k==124) {
+                keyboard="";activate("drawRound.\(clamp(g.drawRound+(k==124 ? 1:-1),0,4))");return
+            }
+            if g.page == .players && (123...126).contains(k) && keyboard.isEmpty {
+                let offset=k==123 ? -8:k==124 ? 8:k==125 ? 1:-1
+                activate("pickPro.\((g.selectedPro+31+offset)%32+1)");return
+            }
             if g.page == .practice && (k==125 || k==126) {
                 let n=Drill.allCases.count
                 g.selectedDrill=Drill.allCases[(g.selectedDrill.index+n+(k==125 ? 1:-1))%n]
@@ -357,6 +366,9 @@ extension Overlay {
                 case .practice:activate("train")
                 case .ranking:activate("compete")
                 case .road:activate("journey")
+                case .players:activate(g.active == nil ? "challenge":"back")
+                case .bracket:activate(g.active == nil && career.round<5 ? "journey":"back")
+                case .newWorld,.newChallenge:activate("back")
                 case .drillEnd:activate(g.active?.lastGrade?.passed==true && g.active?.drill != .solo ? "nextDrill":"undo")
                 case .frameEnd:activate("nextRound")
                 case .decision:activate("black.0")

@@ -4,6 +4,20 @@ enum Style: String, Codable, CaseIterable {
     case balanced, long, middle, safety, bank, position
 }
 
+/// Signed tactical preferences, from -1 to +1. These are game design
+/// parameters, not measured player statistics. They change which strokes
+/// get planned. The same cue-error model and physics still execute the shot.
+struct PlayerProfile: Codable, Hashable {
+    var aggression: Double = 0   // marginal attack versus safety
+    var long: Double = 0         // take on the far red
+    var middle: Double = 0       // play for a middle pocket
+    var doubles: Double = 0      // look for a one-cushion pot
+    var position: Double = 0     // preserve a wide landing area
+    var pace: Double = 0         // gentle roll versus firm stun or draw
+    var cover: Double = 0        // simple separation versus hiding the white
+    var black: Double = 0        // prioritise a high-value colour after a red
+}
+
 enum Tactic: String, Codable {
     case direct, middle, bank, safety, escape
 }
@@ -34,30 +48,34 @@ struct Opponent {
     }
 
 
-    static func plan(balls: [Ball], target: Int, skill: Double, style: Style, seed: UInt64) -> Plan {
-        var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed))
+    static func plan(balls: [Ball], target: Int, skill: Double, style: Style, seed: UInt64,
+                     profile: PlayerProfile? = nil) -> Plan {
+        var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed), profile: profile)
         return player.choose(Field(balls: balls, target: target))
     }
 
     /// The frame-aware variant also plans legal placement, a possible free
     /// ball, a touching ball and whether the losing player needs snookers.
-    static func plan(frame: Frame, skill: Double, style: Style, seed: UInt64) -> Plan {
-        decision(frame: frame, skill: skill, style: style, seed: seed).plan
+    static func plan(frame: Frame, skill: Double, style: Style, seed: UInt64,
+                     profile: PlayerProfile? = nil) -> Plan {
+        decision(frame: frame, skill: skill, style: style, seed: seed, profile: profile).plan
     }
 
     /// Expose the objective taken *before* delivery for audit, never inferred
     /// retrospectively from a successful snooker.
-    static func decision(frame: Frame, skill: Double, style: Style, seed: UInt64)
+    static func decision(frame: Frame, skill: Double, style: Style, seed: UInt64,
+                     profile: PlayerProfile? = nil)
         -> (plan: Plan, seeksCover: Bool) {
-        var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed))
+        var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed), profile: profile)
         let plan = player.choose(frame)
         return (plan, player.seeksCover)
     }
 
     /// Calibration seam for a called route. Use the identical delivery
     /// model but keep selection out of the denominator. No reroll on a miss.
-    static func attempt(_ intended: Plan, frame: Frame, skill: Double, style: Style, seed: UInt64) -> Plan {
-        var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed))
+    static func attempt(_ intended: Plan, frame: Frame, skill: Double, style: Style, seed: UInt64,
+                     profile: PlayerProfile? = nil) -> Plan {
+        var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed), profile: profile)
         player.continuing = frame.run > 0
         return player.deliver(intended, on: Field(balls: frame.balls, target: frame.target))
     }
@@ -446,14 +464,16 @@ private struct Field {
 private struct Player {
     let skill: Double
     let style: Style
+    let profile: PlayerProfile?
     var random: Dice
     private var needsSnookers = false
     var continuing = false
     private(set) var seeksCover = false
     private var selected: Line?
 
-    init(skill: Double, style: Style, random: Dice) {
+    init(skill: Double, style: Style, random: Dice, profile: PlayerProfile?) {
         self.skill = skill
+        self.profile = profile
         self.style = style
         self.random = random
     }
@@ -511,12 +531,18 @@ private struct Player {
     }
 
     private func preference(_ lane: Line) -> Double {
+        var bias = 0.0
+        if let profile {
+            bias += 0.08 * profile.long * clamp((lane.cueRun - 1.05) / 0.80, 0, 1)
+            if lane.tactic == .middle { bias += 0.085 * profile.middle }
+            if lane.tactic == .bank { bias += 0.08 * profile.doubles }
+        }
         switch style {
-        case .middle where lane.tactic == .middle: return 0.19
-        case .bank where lane.tactic == .bank: return 0.15
-        case .long where lane.cueRun >= Table.l: return 0.095
-        case .safety: return -0.06 * max(0, lane.cueRun - 1)
-        default: return 0
+        case .middle where lane.tactic == .middle: return bias + 0.19
+        case .bank where lane.tactic == .bank: return bias + 0.15
+        case .long where lane.cueRun >= Table.l: return bias + 0.095
+        case .safety: return bias - 0.06 * max(0, lane.cueRun - 1)
+        default: return bias
         }
     }
 
@@ -546,7 +572,11 @@ private struct Player {
 
     private func positionalValue(_ lane: Line, target: Int) -> Double {
         var merit = chance(lane) + 0.06 * lane.cosine + 0.07 / (lane.cueRun + 0.45)
-        if target == 0 { merit *= 0.62 + 0.38 * Double(Table.value(lane.id)) / 7 }
+        if target == 0 {
+            let value = Double(Table.value(lane.id)) / 7
+            merit *= 0.62 + 0.38 * value
+            if let profile { merit += 0.15 * profile.black * (value - 0.70) }
+        }
         if target >= 2 {
             // Avoid perfect but fragile lines (bridging over another colour,
             // frozen to the rail, very thin, or right beside a pocket jaw).
@@ -578,6 +608,14 @@ private struct Player {
         }
         if !clearance {
             if lane.exposed && count == 1 { result.append(lane.plan(top:-0.50,terminal:0.77)) }
+            if let profile {
+                if profile.position >= 0.70 {
+                    result.append(lane.plan(top:-0.30, terminal:0.38))
+                    result.append(lane.plan(top:0.24, terminal:0.72))
+                }
+                if profile.pace >= 0.65 { result.append(lane.plan(top:-0.46, terminal:1.22)) }
+                if profile.pace <= -0.65 { result.append(lane.plan(top:0.16, terminal:0.32)) }
+            }
             return result
         }
         // Distinct target speeds are essential to draw from yellow to green
@@ -649,19 +687,25 @@ private struct Player {
         var lines = field.lines(banking: false)
         // A bank is a genuine alternative, especially for a doubles specialist.
         // Most players only consider it when there is no inviting direct line.
-        let doubleChance = style == .bank ? 0.32 : 0.17
-        let lookForDouble = style == .bank || (skill > 0.36 && !lines.contains { chance($0) > 0.27 })
+        var doubleChance = style == .bank ? 0.32 : 0.17
+        var lookForDouble = style == .bank || (skill > 0.36 && !lines.contains { chance($0) > 0.27 })
+        if let profile {
+            doubleChance += 0.12 * profile.doubles
+            if profile.doubles > 0.50 && !lines.contains(where: { chance($0) > 0.60 }) { lookForDouble = true }
+        }
         if lookForDouble && random.uniform() < doubleChance {
             lines += field.lines(banking: true)
         }
-        let threshold = 0.11 + skill * 0.17 + safetyBias + 0.095 * random.normal()
+        var threshold = 0.11 + skill * 0.17 + safetyBias + 0.095 * random.normal()
+        if let profile { threshold -= (field.target >= 2 ? 0.04 : 0.10) * profile.aggression }
         var candidates: [(Line, Double)] = []
         for lane in lines {
             let odds = chance(lane)
             let bias = preference(lane)
             if odds + 0.5 * bias < max(0.01, threshold) { continue }
             let reward = field.target == 0 ? Double(Table.value(lane.id)) / 7 : 0
-            let urgency = (0.12 + skill * 0.10) * reward + 0.075 * lane.cosine
+            var urgency = (0.12 + skill * 0.10) * reward + 0.075 * lane.cosine
+            if let profile { urgency += 0.16 * profile.black * reward }
             let judgment = random.normal() * (0.075 - 0.056 * skill)
             let cost = 0.035 * lane.cueRun + 0.014 * lane.objectRun
             candidates.append((lane, odds + bias + urgency - cost + judgment))
@@ -672,7 +716,8 @@ private struct Player {
         let ordered = field.target >= 2 && field.target < 7
         let toColours = field.target == 0 && !field.live.contains { $0.value == 1 }
         let clearance = ordered || toColours
-        let weight = clearance ? 0.42 + 0.19 * skill : 0.045 + skill * 0.25 + (style == .position ? 0.11 : 0)
+        var weight = clearance ? 0.42 + 0.19 * skill : 0.045 + skill * 0.25 + (style == .position ? 0.11 : 0)
+        if let profile { weight += (clearance ? 0.05 : 0.16) * profile.position }
         let count = min(candidates.count, planningDepth + 1)
         var future = self
         future.continuing = true
@@ -689,13 +734,18 @@ private struct Player {
                 let tip = abs(plan.shot.spin.y)
                 let difficulty = (0.025 + 0.04 * lane.demands.bridge) * tip + 0.015 * plan.shot.power
                 let exposure = lane.exposed && !clearance ? field.inOffRisk(plan) : 0
-                let merit = priority + weight * position - difficulty - (0.30 + 0.12 * skill) * exposure
+                var merit = priority + weight * position - difficulty - (0.30 + 0.12 * skill) * exposure
+                if let profile, !clearance {
+                    merit += 0.045 * profile.pace * clamp((plan.shot.speed - 1.95) / 1.25, -1, 1)
+                }
                 routes.append(Route(plan:plan,lane:lane,merit:merit,position:position,after:after))
                 current = max(current, merit)
             }
         }
         guard var choice = routes.max(by: { $0.merit < $1.merit }) else { return nil }
-        if clearance {
+        // Position specialists also compare nearby pace errors during the
+        // red phase to avoid losing the next pot for a few centimetres.
+        if clearance || (field.target < 2 && (profile?.position ?? 0) >= 0.80) {
             var best = -Double.infinity
             var seen: [V] = []
             for route in routes.sorted(by: { $0.merit > $1.merit }) {
@@ -703,7 +753,7 @@ private struct Player {
                 if seen.contains(where: { ($0 - after.cue).len < 0.07 }) { continue }
                 seen.append(after.cue)
                 let stable = future.shapeMargin(route,field)
-                let forecast = (skill >= 0.46 || style == .position) ? future.lookAhead(after) : route.position
+                let forecast = clearance && (skill >= 0.46 || style == .position) ? future.lookAhead(after) : route.position
                 let merit = route.merit + weight * (0.40 * (stable - route.position)
                     + 0.45 * (forecast - route.position))
                 if merit > best { best = merit; choice = route }
@@ -812,7 +862,8 @@ private struct Player {
         let awkward = clamp((0.16 - cushion) / 0.14, 0, 1)
         let chanceLeft = after.lines(banking: false).map { chance($0) }.max() ?? 0
         let baulk = field.opening ? clamp((-after.cue.y - 0.6) * 0.65, -0.5, 0.65) : 0
-        let control = 0.30 * distance + 0.13 * awkward - 0.74 * chanceLeft + baulk
+        var control = 0.30 * distance + 0.13 * awkward - 0.74 * chanceLeft + baulk
+        if let profile { control += 0.10 * profile.cover * (awkward - distance) }
         guard !after.legal.isEmpty, after.legal.count < after.live.count,
               sim.report.potted.isEmpty else { return Leave(control:control,cover:0) }
         let blockers = after.live.filter { $0.value != next }
@@ -855,7 +906,9 @@ private struct Player {
 
     private func hidingValue(_ option: Safety) -> Double {
         if needsSnookers { return 0.25 * option.score + 1.55 * option.layout.cover }
-        return option.score + (0.20 + 0.18 * skill + 2.4 * safetyBias) * option.layout.cover
+        var weight = 0.20 + 0.18 * skill + 2.4 * safetyBias
+        if let profile { weight += 0.22 * profile.cover }
+        return option.score + weight * option.layout.cover
     }
 
     /// Once a promising screen has been identified, vary the pace and
@@ -898,7 +951,8 @@ private struct Player {
 
     private mutating func defend(_ field: Field) -> Plan {
         let visible = containingLines(field)
-        let budget = 3 + Int(11 * skill) + (style == .safety ? 13 : 0) + (needsSnookers ? 8 + Int(7 * skill) : 0)
+        var budget = 3 + Int(11 * skill) + (style == .safety ? 13 : 0) + (needsSnookers ? 8 + Int(7 * skill) : 0)
+        if let profile, !field.opening { budget += Int(5 * max(0, profile.cover)) }
         for pass in 0..<2 {
             let options = pass == 0 ? visible : escapes(field)
             var lines: [Safety] = []
