@@ -25,6 +25,17 @@ import Foundation
             check(options.allSatisfy { $0.score.isFinite }, "finite scores")
             check(f == initial && Coach.targetChoices(f) == options, "repeatable, no changes to frame")
         }
+        // A centre strike along +y crosses a ball offset by x at this
+        // analytic contact point. Cue speed must never move the ghost.
+        for x in [0.0,0.033,-0.033,0.049] {
+            let cut=position(V(0,-0.65),[1:V(x,0)])
+            let expected=V(0,-sqrt(Table.d*Table.d-x*x))
+            for power in [0.30,0.45,0.65,0.80,0.95] {
+                let preview=Prediction(balls:cut.balls,shot:Shot(yaw:0,power:power))
+                check(preview.first==1 && preview.ghost.map{($0-expected).len<1e-7}==true,
+                      "contact marker stays at impact for offset \(x), power \(power)")
+            }
+        }
         let match = Match(.ranking, Career().opponent, 0, seed: 147)
         let opening = match.frame
         recommend(opening, 15, nil, "keep the break-off on the outside red")

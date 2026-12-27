@@ -222,7 +222,9 @@ struct Prediction {
                 if event.kind == .ball && (event.id==0 || event.other==0) {
                     if !tracking, let hit=sim.report.first.first {
                         let objectBall=balls[hit]
-                        let contact=objectBall.p+(p-objectBall.p).unit*Table.d
+                        // Impact records the midpoint at the instant of contact.
+                        // A high-speed cue can move several mm before the tick ends.
+                        let contact=event.position*2-objectBall.p
                         first=hit; ghost=contact
                         incoming.append(contact);outgoing=[contact];object=[objectBall.p]
                         tracking=true
