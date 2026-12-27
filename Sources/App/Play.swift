@@ -207,6 +207,7 @@ final class Play {
         if let choice=m.frame.blackChoice {m.frame.chooseBlack(choice)}
         if m.cpuTurn && m.frame.scores[0]-m.frame.scores[1] > m.frame.remaining+7 && m.frame.target != 0 {
             m.frame.concede(1);m.finishFrame();season.recordMatch(m);journal.save()
+            referee.frameWon(0,pro:m.rival.proID,done:m.done,option:settings.refereeMode,volume:settings.soundLevel)
             switchPage(.frameEnd);return
         }
         switchPage(.table)
@@ -339,6 +340,7 @@ final class Play {
     private func hit() {
         guard let f=frame,let delivery=strike else {return}
         audience=Audience()
+        referee.beginStroke()
         live=Physics(balls:f.balls,shot:delivery.shot)
         audio.listenerYaw = displayCamera == .cue ? delivery.shot.yaw : -.pi/2
         if !quick {audio.strike(delivery.shot)}
@@ -382,7 +384,8 @@ final class Play {
         season.settle(m,result:sim,stroke:action)
         // The replay branch above and journal recovery never enqueue a call.
         if let h=m.memo {
-            referee.call(h,option:settings.refereeMode,practice:m.isPractice,volume:settings.soundLevel)
+            referee.call(h,option:settings.refereeMode,practice:m.isPractice,volume:settings.soundLevel,
+                         after:m.frame,pro:m.rival.proID,done:m.done)
         }
         if crowdActive,let h=m.memo,let response=audience.stopped(h,after:m.frame) {
             audio.applause(response)
@@ -421,6 +424,10 @@ final class Play {
                 }
                 live?.tick()
                 guard let sim=live else {break}
+                if !sim.events.isEmpty,replay==nil,let m=active,let strike {
+                    referee.observe(sim,frame:m.frame,stroke:strike,option:settings.refereeMode,
+                                    practice:m.isPractice,volume:settings.soundLevel)
+                }
                 for e in sim.events {
                     if watching {audience.observe(e)}
                     if e.kind == .pocket {
@@ -464,6 +471,7 @@ final class Play {
         if m.frame.winner != nil {return}
         clearMotion()
         m.frame.concede(0);m.finishFrame();season.recordMatch(m)
+        referee.frameWon(1,pro:m.rival.proID,done:m.done,option:settings.refereeMode,volume:settings.soundLevel)
         journal.save();switchPage(.frameEnd)
     }
     func gameOver() -> Bool { active?.done ?? false }

@@ -203,7 +203,8 @@ import AppKit
             }
             if i==2 {
                 check(m.frame.scores==[12,0],"opening red and black")
-                check(referee==["one","eight"],"break includes the black but excludes penalty points")
+                check(referee.suffix(2)==["one","eight"],"break includes the black but excludes penalty points")
+                check(referee.prefix(2)==["Foul and a miss","Player one, four"],"opponent penalty")
             }
         }
         check(g.page == .frameEnd && m.frame.scores==[46,45],"complete frame \(m.frame.scores)")
@@ -213,6 +214,7 @@ import AppKit
         check(a.valid && a.attack.attempts+a.hidden.attempts+a.escape.attempts==31,"all 31 CPU shots classified")
         check(a.hidden.attempts==8 && a.middle.attempts==6,"tactic totals")
         check(a.cover.made==2 && a.cover.attempts==2 && a.hidden.made==2 && a.attack.made==13,"actual choice denominators")
+        check(referee.last=="Frame and match, Player one","frame and match result")
         let tally=referee.count
         try button("report");try paint();key(53);key(9);untilReady()
         check(referee.count==tally && referee.contains("fourteen"),"CPU break, replay silent")

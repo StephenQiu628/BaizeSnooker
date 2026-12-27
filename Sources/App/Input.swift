@@ -114,6 +114,7 @@ extension Overlay {
         case "ball":g.assign(i==0 ? nil:i)
         case "again","replace":
             if g.active?.askAgain(restore:op=="replace")==true {
+                if g.active?.frame.missWarning==true {g.referee.warn(option:g.settings.refereeMode,volume:g.settings.soundLevel)}
                 g.turn();g.remember();g.notice(op=="replace" ? "恢复原位 · 对手重打":"对手从当前球位重打")
             }
         case "acceptFoul":g.active?.offeredReplay=false;g.remember()

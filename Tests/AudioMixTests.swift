@@ -21,6 +21,57 @@ enum AudioMixTests {
         precondition((1...155).allSatisfy{!ScoreCaller.words($0).isEmpty})
         precondition([1,8,9,16,27,73,100,147,155].map(ScoreCaller.words)==[
             "one","eight","nine","sixteen","twenty-seven","seventy-three","one hundred","one hundred and forty-seven","one hundred and fifty-five"])
+        var sample=History(frame:Frame(),stroke:Stroke(shot:Shot()),ruling:Ruling(),report:StrokeReport())
+        func reviewCall(_ expected:[String],_ after:Frame?=nil) {
+            calls=[]
+            game.referee.call(sample,option:.all,practice:false,volume:0.5,after:after,pro:2)
+            precondition(calls==expected,"wrong phrase order")
+        }
+        reviewCall([])
+        sample.frame.run=8
+        reviewCall(["Player one, eight"])
+        for n in 4...7 {
+            sample.ruling=Ruling(penalty:n,miss:n==5)
+            reviewCall([n==5 ? "Foul and a miss":"Foul","Player one, eight","Judd Trump, "+ScoreCaller.words(n)])
+        }
+        var blocked=Frame()
+        for i in 2...15 {blocked.balls[i].on=false}
+        blocked.balls[0]=Ball(0,V(0,-0.4))
+        blocked.balls[1]=Ball(1,V(0,0.4))
+        blocked.balls[19]=Ball(19,.zero)
+        blocked.inHand=false
+        sample.frame=blocked
+        sample.report.first=[19]
+        sample.ruling=blocked.apply(sample.report,balls:blocked.balls)
+        precondition(blocked.freeBallAvailable)
+        reviewCall(["Foul","Judd Trump, five","Free ball"],blocked)
+        game.referee.warn(option:.off,volume:0.5)
+        precondition(calls.count==3)
+        calls=[]
+        // Legal target is a red. Intentionally hit blue on a clear table.
+        var start=Frame()
+        for i in 2...15 {start.balls[i].on=false}
+        start.balls[0]=Ball(0,V(0,-0.4))
+        start.balls[1]=Ball(1,V(0.38,0.42))
+        start.balls[19]=Ball(19,.zero)
+        start.inHand=false
+        let stroke=Stroke(shot:Shot(yaw:0,power:0.41))
+        var motion=Physics(balls:start.balls,shot:stroke.shot)
+        game.referee.beginStroke()
+        while !motion.settled {
+            motion.tick()
+            game.referee.observe(motion,frame:start,stroke:stroke,option:.all,practice:false,volume:0.55)
+            if motion.report.first==[19] && !motion.settled {
+                precondition(calls==["Foul and a miss"],"first call while balls are moving")
+            }
+        }
+        var end=start
+        let decision=end.apply(motion.report,balls:motion.balls)
+        let h=History(frame:start,stroke:stroke,ruling:decision,report:motion.report)
+        game.referee.call(h,option:.all,practice:false,volume:0.55,after:end)
+        precondition(calls.prefix(2)==["Foul and a miss","Player two, five"])
+        print("Wrong first contact",calls)
+        calls=[]
         var events:[(String,Double)]=[]
         var now=0.0
         var offset:Double?
@@ -56,8 +107,15 @@ enum AudioMixTests {
                 now += 1.0/60;audio.reviewTime=now;game.tick(1.0/60)
             }
             if let h=m.memo {
-                let read=h.ruling.points>0 && !muted
-                precondition(calls == (read ? [ScoreCaller.words(run+h.ruling.points)]:[]),"unexpected referee call")
+                if scratch {print("In-off",calls)}
+                if muted {precondition(calls.isEmpty)}
+                else if h.ruling.penalty>0 {
+                    let offence=h.ruling.miss ? "Foul and a miss":"Foul"
+                    precondition(calls.first==offence && calls.filter({$0==offence}).count==1)
+                    precondition(calls.contains((training ? "":"Player two, ")+ScoreCaller.words(h.ruling.penalty)))
+                } else if h.ruling.points>0 {
+                    precondition(calls.first==ScoreCaller.words(run+h.ruling.points))
+                }
                 calls.removeAll()
                 game.referee.call(h,option:.matches,practice:true,volume:0.5)
                 game.referee.call(h,option:.off,practice:false,volume:0.5)
