@@ -17,6 +17,7 @@ final class Play {
     var season:Season {journal.state}
     var settings:Options { get { season.options } set {season.options=newValue} }
     let audio:MatchAudio
+    let referee=ScoreCaller()
     private var audience=Audience()
     private var crowdActive:Bool {
         !quick && replay==nil && active?.isPractice==false && settings.crowdEnabled && settings.soundLevel>0
@@ -379,6 +380,10 @@ final class Play {
             return
         }
         season.settle(m,result:sim,stroke:action)
+        // The replay branch above and journal recovery never enqueue a call.
+        if let h=m.memo {
+            referee.call(h,option:settings.refereeMode,practice:m.isPractice,volume:settings.soundLevel)
+        }
         if crowdActive,let h=m.memo,let response=audience.stopped(h,after:m.frame) {
             audio.applause(response)
         }
@@ -449,7 +454,7 @@ final class Play {
     func exit(to menu:Page = .home) {
         if motion != .ready && motion != .opponent {skip()}
         if active != nil {remember()}
-        audio.stop()
+        audio.stop();referee.stop()
         clearMotion();active=nil
         switchPage(menu)
     }

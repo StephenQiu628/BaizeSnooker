@@ -14,8 +14,9 @@ extension Overlay {
             ("击球视角高度","进入对局时使用此高度，左键拖动可临时调整。","eye",["贴杆","标准","抬高"],op.elevation<0.26 ? 0:(op.elevation>0.40 ? 2:1)),
             ("上下拖动方向","仅影响击球视角。右键下拉始终是蓄力。","vertical",["下拖抬高，上拖降低","上拖抬高，下拖降低"],op.raisesOnDownDrag ? 0:1),
             ("现场音效","观众会为难球、精彩攻防和关键得分鼓掌。","sound",[],0),
+            ("裁判报分","用英语报单杆累计得分，进红球再进黑球会报 One、Eight。","referee",["关闭","仅比赛","比赛和练习"],op.refereeMode.rawValue),
             ("对手出杆速度","只改变播放速度，计算结果不受影响。","rate",["原速","1.75 倍","3 倍"],op.speedAI==1 ? 0:(op.speedAI==1.75 ? 1:2))]
-        let spacing=66.0
+        let spacing=60.0
         let firstY=progressBar.minY-5-Double(specs.firstIndex{$0.2=="sound"} ?? 7)*spacing
         for (i,row) in specs.enumerated() {
             let y=firstY+Double(i)*spacing

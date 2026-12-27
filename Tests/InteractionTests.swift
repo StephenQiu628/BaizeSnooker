@@ -76,6 +76,11 @@ import AppKit
         check(Journal(directory:folder).state.options.dragDownRaises==true,"new pitch saved")
         try button("crowd");check(!g.settings.crowdEnabled,"crowd muted")
         try button("crowd");check(g.settings.crowdEnabled,"crowd restored")
+        check(legacy.refereeMode == .all && g.settings.refereeMode == .all,"default referee")
+        try button("referee.0")
+        check(Journal(directory:folder).state.options.refereeMode == .off,"mute referee")
+        try button("referee.1");check(g.settings.refereeMode == .matches,"match referee")
+        try button("referee.2");check(g.settings.refereeMode == .all,"practice referee")
         try button("guide.1");key(53)
         check(g.settings.guides == .basic,"basic guide")
         try button("settings");try button("guide.2");key(53)
@@ -157,6 +162,10 @@ import AppKit
 
         try button("home");try button("ranking")
         let m=Match(.ranking,g.season.career.opponent,0,seed:10889513861853195515)
+        var referee=[String]()
+        g.settings.soundLevel=0.55
+        g.audio.reviewTime=0
+        g.referee.review={referee.append($0)}
         g.season.ranking=m
         try button("compete");key(8);try paint(1000,625);try paint()
         key(11);try paint();tap(330,432);key(11)
@@ -192,7 +201,10 @@ import AppKit
                 check(g.page == .report && m.report?.hidden.attempts==2,"live report")
                 key(53);key(53)
             }
-            if i==2 {check(m.frame.scores==[12,0],"opening red and black")}
+            if i==2 {
+                check(m.frame.scores==[12,0],"opening red and black")
+                check(referee==["one","eight"],"break includes the black but excludes penalty points")
+            }
         }
         check(g.page == .frameEnd && m.frame.scores==[46,45],"complete frame \(m.frame.scores)")
         check(m.shotSerial==61 && m.high==[13,14],"real match record")
@@ -201,7 +213,11 @@ import AppKit
         check(a.valid && a.attack.attempts+a.hidden.attempts+a.escape.attempts==31,"all 31 CPU shots classified")
         check(a.hidden.attempts==8 && a.middle.attempts==6,"tactic totals")
         check(a.cover.made==2 && a.cover.attempts==2 && a.hidden.made==2 && a.attack.made==13,"actual choice denominators")
+        let tally=referee.count
         try button("report");try paint();key(53);key(9);untilReady()
+        check(referee.count==tally && referee.contains("fourteen"),"CPU break, replay silent")
+        g.settings.soundLevel=0
+        print("Referee",referee)
         check(g.season.career.rankedWins==1 && m.shotSerial==61,"replay does not settle")
         try button("home");try button("history");try button("report.0");try paint()
         check(g.reportRecord?.report?.hidden.attempts==8,"saved report")

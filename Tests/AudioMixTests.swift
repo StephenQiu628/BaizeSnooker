@@ -16,6 +16,11 @@ enum AudioMixTests {
         tape.frameLength=AVAudioFrameCount(n)
         let output=tape.floatChannelData!
         for c in 0..<2 {output[c].update(repeating:0,count:n)}
+        var calls=[String]()
+        game.referee.review={calls.append($0)}
+        precondition((1...155).allSatisfy{!ScoreCaller.words($0).isEmpty})
+        precondition([1,8,9,16,27,73,100,147,155].map(ScoreCaller.words)==[
+            "one","eight","nine","sixteen","twenty-seven","seventy-three","one hundred","one hundred and forty-seven","one hundred and fifty-five"])
         var events:[(String,Double)]=[]
         var now=0.0
         var offset:Double?
@@ -34,7 +39,7 @@ enum AudioMixTests {
         func reactions()->[String] {events.map{$0.0}.filter{$0=="applause" || $0=="ovation"}}
         func review(_ drill:Drill, crowd:Bool=true, training:Bool=false, skip:Bool=false,
                     run:Int=0, scratch:Bool=false, muted:Bool=false, at:Double?=nil) {
-            events=[];now=0;offset=at
+            calls=[];events=[];now=0;offset=at
             audio.stop();audio.reviewTime=now
             game.settings.crowd=crowd
             game.settings.soundLevel=muted ? 0:0.55
@@ -49,6 +54,14 @@ enum AudioMixTests {
             if skip {game.skip()}
             for _ in 0..<1800 where game.motion != .ready && game.motion != .opponent {
                 now += 1.0/60;audio.reviewTime=now;game.tick(1.0/60)
+            }
+            if let h=m.memo {
+                let read=h.ruling.points>0 && !muted
+                precondition(calls == (read ? [ScoreCaller.words(run+h.ruling.points)]:[]),"unexpected referee call")
+                calls.removeAll()
+                game.referee.call(h,option:.matches,practice:true,volume:0.5)
+                game.referee.call(h,option:.off,practice:false,volume:0.5)
+                precondition(calls.isEmpty)
             }
             if scratch {precondition(m.memo?.report.potted==[1,0])}
             if muted || skip {precondition(events.isEmpty);return}
@@ -71,7 +84,7 @@ enum AudioMixTests {
         events=[];offset=nil;now=100;audio.reviewTime=now
         game.watchLast()
         while game.replay != nil && now<125 {now+=1.0/60;audio.reviewTime=now;game.tick(1.0/60)}
-        precondition(game.replay==nil && reactions().isEmpty && events.contains{$0.0=="pocket"})
+        precondition(calls.isEmpty && game.replay==nil && reactions().isEmpty && events.contains{$0.0=="pocket"})
         review(.long)
         review(.straight,run:99)
         review(.long,training:true)

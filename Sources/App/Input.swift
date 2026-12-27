@@ -66,10 +66,16 @@ extension Overlay {
         case "eye":
             g.settings.elevation=[0.209,0.293,0.574][i]
             g.elevation=g.settings.elevation
+        case "referee":
+            if let option=RefereeMode(rawValue:i) {
+                g.settings.referee=option
+                if option == .off || (option == .matches && g.active?.isPractice==true) {g.referee.stop()}
+            }
         case "crowd":g.settings.crowd = !g.settings.crowdEnabled
         case "mute":
             g.settings.soundLevel=g.settings.soundLevel==0 ? 0.55:0
             g.audio.volume=g.settings.soundLevel
+            if g.settings.soundLevel==0 {g.referee.stop()}
         case "pause":g.pause()
         case "unpause":g.switchPage(.table);g.updateAim()
         case "surrender":g.switchPage(.warning)
@@ -161,7 +167,8 @@ extension Overlay {
         switch down {
         case "sound":
             g.settings.soundLevel=clamp((p.x-progressBar.minX)/progressBar.width,0,1)
-            g.audio.volume=g.settings.soundLevel;g.refresh(false)
+            g.audio.volume=g.settings.soundLevel
+            if g.settings.soundLevel==0 {g.referee.stop()};g.refresh(false)
         case "power":
             if g.ready {g.shot.power=clamp((p.x-powerBox.minX)/powerBox.width,0.01,1);g.updateAim()}
         case "spin":

@@ -5,7 +5,7 @@ extension Overlay {
     var spinCenter:V { V(89,h-91) }
     var spinRadius:Double { 43 }
     var powerBox:NSRect {rect(centerX-251,h-82,351,36)}
-    var progressBar:NSRect {rect(leading+521,head+116+74*6+5,268,37)}
+    var progressBar:NSRect {rect(leading+521,head+105+60*7+5,268,37)}
 
     func miniTable(box:NSRect,balls:[Ball],paths:Prediction?,large:Bool) {
         let scale=min(box.width/(2*Table.l),box.height/(2*Table.w))

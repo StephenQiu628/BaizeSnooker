@@ -98,16 +98,16 @@ final class Application:NSObject,NSApplicationDelegate,NSWindowDelegate {
         guard let g=stage?.game else {return}
         if g.page == .table {
             if g.replay != nil {g.skip()}
-            if g.page == .table {g.remember();g.switchPage(.paused);g.audio.stop()}
+            if g.page == .table {g.remember();g.switchPage(.paused);g.audio.stop();g.referee.stop()}
         }
     }
     func windowDidBecomeKey(_ notification:Notification) {
         if let stage {window?.makeFirstResponder(stage.overlay);stage.game.refresh()}
     }
     func windowWillClose(_ notification:Notification) {
-        stage?.timer?.invalidate();stage?.game.remember();stage?.game.audio.stop()
+        stage?.timer?.invalidate();stage?.game.remember();stage?.game.audio.stop();stage?.game.referee.stop()
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender:NSApplication)->Bool {true}
-    func applicationWillTerminate(_ notification:Notification) {stage?.game.remember();stage?.game.audio.stop()}
+    func applicationWillTerminate(_ notification:Notification) {stage?.game.remember();stage?.game.audio.stop();stage?.game.referee.stop()}
 }
 #endif

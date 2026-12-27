@@ -109,7 +109,10 @@ enum Camera:Int,Codable,CaseIterable {
     case cue, overhead, tv
     var title:String { ["击球","俯视","转播"][rawValue] }
 }
+enum RefereeMode:Int,Codable {case off, matches, all}
 struct Options:Codable {
+    var referee:RefereeMode?
+    var refereeMode:RefereeMode {referee ?? .all}
     var guides:Guide = .paths
     var lastGuide:Guide = .paths
     var minimap=true
