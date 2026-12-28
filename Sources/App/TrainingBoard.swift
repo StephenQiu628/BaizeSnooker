@@ -67,7 +67,7 @@ enum TrainingBoard {
         var width=1280,height=800
         let keys:[String:UInt16]=["esc":53,"space":49,"enter":36,"tab":48,"up":126,"down":125,
                                     "left":123,"right":124,"a":0,"s":1,"d":2,"w":13,"x":7,"c":8,
-                                    "b":11,"v":9,"r":15,"h":4,"g":5,"z":6,"m":46,"f":3]
+                                    "b":11,"v":9,"r":15,"h":4,"g":5,"t":17,"z":6,"m":46,"f":3]
         func display()throws {
             try autoreleasepool {
                 view.frame=rect(0,0,Double(width),Double(height))
@@ -78,9 +78,12 @@ enum TrainingBoard {
         func advance(_ count:Int) {
             for _ in 0..<count {
                 let game=view.game
-                if game.motion == .opponent && game.plan == nil {
-                    let until=Date().addingTimeInterval(4)
-                    while game.plan==nil && Date()<until {
+                func pending() -> Bool {
+                    game.preparingExample || (game.motion == .opponent && game.plan == nil)
+                }
+                if pending() {
+                    let until=Date().addingTimeInterval(8)
+                    while pending() && Date()<until {
                         RunLoop.main.run(until:Date().addingTimeInterval(0.002))
                     }
                 }
@@ -127,7 +130,7 @@ enum TrainingBoard {
                         advance(clamp(steps,0,900))
                     }
                     view.releaseKey(code)
-                } else if let number=Int(key),(2...7).contains(number) {view.press(65535,number:number)}
+                } else if let number=Int(key),(1...7).contains(number) {view.press(65535,number:number)}
                 if i<commands.count-1 && view.revision != view.game.revision {try display()}
             }
             try display()

@@ -35,8 +35,9 @@ final class ScoreCaller {
     static func permitted(option:RefereeMode,practice:Bool,volume:Double)->Bool {
         option != .off && (!practice || option == .all) && volume>0
     }
-    private static func player(_ side:Int,_ pro:Int?) -> String {
-        if side==0 {return "Player one"}
+    var homeName:String?
+    private func player(_ side:Int,_ pro:Int?) -> String {
+        if side==0 {return homeName ?? "Player one"}
         return pro.flatMap{Pro.byID($0)?.english} ?? "Player two"
     }
     private static func offence(_ ruling:Ruling)->String {ruling.miss ? "Foul and a miss":"Foul"}
@@ -72,8 +73,8 @@ final class ScoreCaller {
         defer {beginStroke()}
         guard Self.permitted(option:option,practice:practice,volume:volume) else {return}
         let before=history.frame, ruling=history.ruling
-        let striker=Self.player(before.turn,pro)
-        let incoming=Self.player(1-before.turn,pro)
+        let striker=player(before.turn,pro)
+        let incoming=player(1-before.turn,pro)
         if ruling.penalty>0 && !earlyFoul {speak(Self.offence(ruling),volume:volume)}
         if ruling.points>0 && ruling.penalty==0 {
             speak(Self.words(before.run+ruling.points),volume:volume)
@@ -94,7 +95,7 @@ final class ScoreCaller {
     }
     func frameWon(_ winner:Int,pro:Int?,done:Bool,option:RefereeMode,volume:Double) {
         guard Self.permitted(option:option,practice:false,volume:volume) else {return}
-        speak((done ? "Frame and match, ":"Frame, ")+Self.player(winner,pro),volume:volume)
+        speak((done ? "Frame and match, ":"Frame, ")+player(winner,pro),volume:volume)
     }
     func warn(option:RefereeMode,volume:Double) {
         guard Self.permitted(option:option,practice:false,volume:volume) else {return}

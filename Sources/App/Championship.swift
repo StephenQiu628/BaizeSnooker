@@ -143,6 +143,11 @@ extension Overlay {
     func playerLibrary() {
         guard let selected=Pro.byID(game.selectedPro) else {return}
         heading("名将约战",trailing:"2026 世锦赛  ·  32 人球员库")
+        if game.active==nil {
+            button("tactics",rect(centerX-185,head+10,171,43),"攻守推演","arrow.triangle.branch",.secondary,size:15)
+            button("example",rect(centerX-4,head+10,189,43),game.preparingExample ? "正在推演…":"147 满分示范",
+                   "play.rectangle",.secondary,size:15,enabled:!game.preparingExample)
+        }
         let x=leading,y=head+101,columns=614.0
         let group=(selected.id-1)/16
         for i in 0...1 {
@@ -177,7 +182,7 @@ extension Overlay {
         let m=game.season.exhibition
         let same=m?.done==false && m?.rival.proID==selected.id
         let locked=game.active != nil
-        var info=same ? "已保存  ·  你 \(m!.frame.scores[0]) – \(m!.frame.scores[1]) \(selected.short)":"单局决胜  ·  不影响排名和世锦赛"
+        var info=same ? "已保存  ·  \(game.playerName) \(m!.frame.scores[0]) – \(m!.frame.scores[1]) \(selected.short)":"单局决胜  ·  不影响排名和世锦赛"
         if let draw=game.season.draw {
             let last=(0..<5).last{r in draw.rounds[r].contains{$0.ids.contains(selected.id)}}
             if let r=last,let tie=draw.rounds[r].first(where:{$0.ids.contains(selected.id)}) {
@@ -283,7 +288,7 @@ extension Overlay {
             if let m=current {
                 label("局分  \(m.frames[0]) – \(m.frames[1])       本局  \(m.frame.scores[0]) – \(m.frame.scores[1])",xx,y+332,19,Ink.gold,.semibold)
             } else if let winner=draw.champion {
-                let name=Pro.byID(winner)?.name ?? "你"
+                let name=Pro.byID(winner)?.name ?? game.playerName
                 icon("trophy.fill",V(xx+13,y+332),22,Ink.gold)
                 label("本届冠军    "+name,xx+39,y+332,19,Ink.gold,.semibold,width:width-40)
             } else {

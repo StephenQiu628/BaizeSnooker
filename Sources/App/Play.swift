@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 enum Page:Equatable {
-    case players, bracket, newWorld, newChallenge
+    case players, bracket, newWorld, newChallenge, study
     case home, practice, ranking, road, table, paused, settings, help, history, standings, report, warning, decision, drillEnd, frameEnd
 }
 enum Motion {case ready, opponent, windup, travel, resting}
@@ -18,6 +18,17 @@ final class Play {
     var settings:Options { get { season.options } set {season.options=newValue} }
     let audio:MatchAudio
     let referee=ScoreCaller()
+    static let nameKey="BaizePlayerName"
+    var playerName:String {referee.homeName ?? "你"}
+    func setPlayerName(_ raw:String,persist:Bool=false) {
+        let clean=raw.split(whereSeparator:{$0.isWhitespace}).joined(separator:" ")
+        let name=String(clean.prefix(18))
+        referee.homeName=name.isEmpty ? nil:name
+        #if !UI_TEST
+        if persist {UserDefaults.standard.set(referee.homeName,forKey:Self.nameKey)}
+        #endif
+        refresh(false)
+    }
     private var audience=Audience()
     private var crowdActive:Bool {
         !quick && replay==nil && active?.isPractice==false && settings.crowdEnabled && settings.soundLevel>0
@@ -34,6 +45,21 @@ final class Play {
     var reportFrom:Page = .paused
     var reportRecord:Record?
     var seeksCover=false
+    var insight:MasterPlan?
+    var studyFrom:Page = .table
+    var studyIndex=0
+    var studyView:StudyView = .plan
+    var study:MasterStudy?
+    var studiedThisTurn=false
+    var example:[History]?
+    var preparingExample=false
+    var tactics=false
+    var compareID:Int?
+    var reviewAnimation:Physics?
+    var reviewTime=0.0
+    var showRest=false
+    var paceProbe:StudyStroke?
+    var paceDelta=0
     var selectedDrill:Drill = .straight
     var active:Match?
     var motion:Motion = .ready
@@ -99,7 +125,7 @@ final class Play {
     var showTable:Bool {
         if active == nil {return false}
         switch page {
-        case .table,.paused,.frameEnd,.drillEnd,.warning,.decision:return true
+        case .table,.paused,.frameEnd,.drillEnd,.warning,.decision,.study:return true
         case .settings,.help:return backTo == .paused
         default:return false
         }
@@ -166,6 +192,9 @@ final class Play {
         self.journal=journal
         self.portraits=PortraitBank(root:root)
         self.audio=MatchAudio(root:root)
+        #if !UI_TEST
+        setPlayerName(UserDefaults.standard.string(forKey:Self.nameKey) ?? "")
+        #endif
         audio.volume=settings.soundLevel
         elevation=settings.elevation
         if let d=season.practice?.drill {selectedDrill=d}
@@ -207,7 +236,7 @@ final class Play {
     private func clearMotion() {
         remainder=0;t=0;playerViewTime=0
         live=nil;falls.removeAll();strike=nil;plan=nil;pull=nil;replay=nil;quick=false
-        delayedSeed=nil;seeksCover=false
+        delayedSeed=nil;seeksCover=false;insight=nil;study=nil;studiedThisTurn=false
         trial=nil
         motion = .ready
         selection=nil;pickBall=false;placing=false;switched=false;snookered=false
@@ -230,7 +259,7 @@ final class Play {
         snookered = !m.isPractice && !m.frame.inHand && m.frame.isSnookered()
         if let h=m.memo {
             if h.ruling.penalty>0 {
-                let player=h.frame.turn==0 ? "你":m.rival.name
+                let player=h.frame.turn==0 ? playerName:m.rival.name
                 notice("\(player) · "+h.ruling.message,4)
             } else if h.ruling.points>0 {
                 notice(h.ruling.message+"   ·   单杆 \(m.frame.run)",1.8)
@@ -252,8 +281,10 @@ final class Play {
                     guard let self,self.delayedSeed==s,self.active===m,self.motion == .opponent else {return}
                     let plan=decision.plan
                     self.seeksCover=decision.seeksCover
+                    self.insight=decision.insight
                     if let p=plan.cuePlacement {m.frame.place(p)}
                     self.plan=plan
+                    if self.page == .study && self.studyIndex==self.studyCount-1 { self.selectStudy(self.studyIndex) }
                     self.refresh()
                 }
             }
@@ -415,7 +446,7 @@ final class Play {
         guard let m=active else {return}
         commit(Stroke(shot:plan.shot,nominated:m.frame.target==0 ? plan.ball:nil,
                       freeBall:plan.freeBall,tactic:plan.tactic,
-                      choice:ShotChoice(id:plan.ball,pocket:plan.pocket,seeksCover:seeksCover)))
+                      choice:ShotChoice(id:plan.ball,pocket:plan.pocket,seeksCover:seeksCover),insight:insight))
     }
     private func conclude() {
         guard let m=active,let sim=live,let action=strike else {return}
@@ -440,6 +471,7 @@ final class Play {
         remember()
     }
     func tick(_ dt:Double) {
+        if page == .study { advanceReview(dt);return }
         guard page == .table else {return}
         if statusTime>0 {statusTime-=dt;if statusTime<=0 {status="";refresh(false)}}
         guard motion != .ready else {return}
@@ -447,6 +479,10 @@ final class Play {
         t+=dt
         switch motion {
         case .opponent:
+            if settings.studyPauses == true && !quick && !studiedThisTurn && insight != nil {
+                openStudy()
+                return
+            }
             if let plan, t>max(0.53,1.35/pace) || quick {
                 beginAI(plan)
                 if quick {skip()}

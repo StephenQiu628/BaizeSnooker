@@ -1,6 +1,6 @@
 import Foundation
 
-// swiftc -O -whole-module-optimization Sources/Core/*.swift Sources/Game/Pros.swift Tests/ProTests.swift -o /private/tmp/baize-pro-tests
+// swiftc -O -whole-module-optimization Sources/Core/*.swift Sources/Game/*.swift Tests/ProTests.swift -o /private/tmp/baize-pro-tests
 // These are paired simulations of tactical decisions, not player statistics.
 // Every row sees exactly the same layouts, skill and seed for each stroke.
 private struct Layouts {
@@ -87,6 +87,7 @@ private struct Sample {
         precondition(Pro.byID(Int.min) == nil && Pro.byID(0) == nil && Pro.byID(33) == nil)
         precondition(Set(pros.map(\.english)).count == 32 && Set(pros.map(\.short)).count == 32)
         precondition(Set(pros.map(\.profile)).count == 32 && Set(pros.map(\.summary)).count == 32)
+        precondition(pros.filter{TourStats.lookup($0.id).hasMaximum}.count==26)
         var changes = 0
         for (i,pro) in pros.enumerated() {
             precondition(pro.id == i + 1 && Pro.byID(pro.id) == pro)
@@ -95,6 +96,8 @@ private struct Sample {
             precondition((1...8).contains(pro.signature.count) && (40...58).contains(pro.summary.count),pro.name)
             precondition((0.64...0.94).contains(pro.skill) && (0.035...0.085).contains(pro.volatility))
             let z = pro.profile
+            let sample=TourStats.lookup(pro.id)
+            precondition(z.scoring==sample.scoring && z.maximums==sample.maximums)
             let weights = [z.aggression,z.long,z.middle,z.doubles,z.position,z.pace,z.cover,z.black]
             precondition(weights.allSatisfy { (-1.0...1.0).contains($0) })
             var changed = false
@@ -161,5 +164,74 @@ private struct Sample {
             precondition(a == b)
         }
         print("✓ Same delivery for a fixed stroke across profile and style-only paths")
+        let pro=Pro.byID(12)!
+        let starts=(0..<1000).map { Frame(first:1,seed:UInt64($0)) }
+        func aimingForMaximum(_ f:Frame,_ p:Pro)->Bool {
+            BreakStrategy(f,skill:p.skill,profile:p.profile,scoring:p.profile.scoring!).goal == .maximum
+        }
+        let attempts=starts.filter{aimingForMaximum($0,pro)}.count
+        precondition((10...100).contains(attempts))
+        precondition(!starts.contains{aimingForMaximum($0,Pro.byID(17)!)})
+        print("Maximum considered at visit start",attempts,"of",starts.count)
+        var inspected=0
+        for board in TacticsLesson.examples {
+            precondition(board.frame.remaining==147 && board.frame.scores==[0,0])
+            for player in Pro.all {
+                let view=TacticsLesson.consider(board.frame,as:player)!
+                precondition(view.planned.before==board.frame && view.played==nil)
+                precondition(view.planned.ruling.penalty==0)
+                guard let next=view.note.next else {continue}
+                let settled=view.planned.after
+                guard let lane=Opponent.inspect(next,in:settled),lane.obstruction==nil,
+                      (lane.contact-settled.balls[0].p).len>0.26,
+                      (lane.aim-settled.balls[next.ball].p).len>0.26 else {continue}
+                var isolated=settled
+                for i in 1...21 where i != next.ball {isolated.balls[i].on=false}
+                let extra=next.ball==1 ? 2:1
+                isolated.balls[extra]=Ball(extra,(isolated.balls[0].p+lane.contact)/2)
+                let first=Opponent.inspect(next,in:isolated)!
+                precondition(first.obstruction?.id==extra && first.cueBlocked)
+                isolated.balls[extra].p=(lane.aim+isolated.balls[next.ball].p)/2
+                let second=Opponent.inspect(next,in:isolated)!
+                precondition(second.obstruction?.id==extra && !second.cueBlocked)
+                inspected+=1
+            }
+        }
+        precondition(inspected>15)
+        print("✓ Checked both obstruction types for",inspected,"lines")
+        print("✓ 32 players planned five identical scoreless opening positions at equal skill")
+        let lesson = MaximumLesson.simulate()
+        precondition(MaximumLesson.isMaximum(lesson))
+        precondition(!MaximumLesson.isMaximum(Array(lesson.dropLast())))
+        for (i,h) in lesson.enumerated() {
+            guard let note=h.stroke.insight else {preconditionFailure("Missing intent")}
+            let study=MasterStudy(h.frame,note,actual:h.stroke.shot)
+            let actual=study.played!
+            precondition(actual.ruling==h.ruling && actual.report==h.report)
+            precondition(h.frame.visitKey==lesson[0].frame.visitKey)
+            if let ordinary=study.ordinary {
+                precondition(ordinary.ruling.points>0 && ordinary.plan.ball==note.intended.ball &&
+                             ordinary.plan.pocket==note.intended.pocket &&
+                             abs(ordinary.plan.shot.yaw-note.intended.shot.yaw)<1e-10)
+                if ordinary.after.winner==nil {precondition(ordinary.leavesSimple==Opponent.simplePot(ordinary.after))}
+            }
+            if i==0 {
+                let alt=study.alternative!
+                precondition(study.comparison(alt,reference:study.planned).contains("无法直切"))
+            }
+            var low=pro.profile, high=pro.profile
+            low.scoring=0.16; high.scoring=0.99
+            let a=Opponent.attempt(note.intended,frame:h.frame,skill:pro.skill,style:pro.style,seed:147,profile:low)
+            let b=Opponent.attempt(note.intended,frame:h.frame,skill:pro.skill,style:pro.style,seed:147,profile:high)
+            precondition(a==b)
+            if i<35 { precondition(actual.after==lesson[i+1].frame) }
+            else { precondition(actual.after.winner==1 && actual.after.scores==[0,147]) }
+            if let follow=study.next { precondition(follow.ruling.points>0 && follow.ruling.penalty==0) }
+            if i>=10 {
+                let approach=BreakStrategy(h.frame,skill:0.8,profile:Pro.byID(MaximumLesson.playerID)!.profile,scoring:0.8)
+                precondition(approach.goal == .maximum)
+            }
+        }
+        print("✓ 36 separate referee rulings and all 35 transitions reproduced a 147 break")
     }
 }

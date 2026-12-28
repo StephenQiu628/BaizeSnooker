@@ -16,6 +16,11 @@ struct PlayerProfile: Codable, Hashable {
     var pace: Double = 0         // gentle roll versus firm stun or draw
     var cover: Double = 0        // simple separation versus hiding the white
     var black: Double = 0        // prioritise a high-value colour after a red
+
+    // Optional because the club/ranking fields and neutral benchmarks are
+    // deliberately independent of the tour roster.
+    var scoring: Double?
+    var maximums: Int?
 }
 
 enum Tactic: String, Codable {
@@ -37,17 +42,59 @@ struct Plan: Codable, Equatable {
 struct Opponent {
     /// A gameplay yardstick for a short, open and fairly straight pot.
     static func simplePot(_ frame: Frame, asFreeBall:Bool=false) -> Bool {
-        let cue = frame.balls[0].p
-        return Opponent.pots(balls: frame.balls, target: asFreeBall ? 0:frame.target).contains { p in
+        Opponent.pots(balls: frame.balls, target: asFreeBall ? 0:frame.target).contains { p in
             if asFreeBall && Table.value(p.ball)==frame.target {return false}
-            let obj = frame.balls[p.ball].p, goal = Table.pockets[p.pocket!]
-            let first = obj - cue, second = goal - obj
-            let alignment = first.unit.dot(second.unit)
-            return first.len < 1.45 && second.len < 1.4 && alignment >= 0.65 &&
-                first.len * second.len / alignment < 0.90
+            return isSimple(p,in:frame)
         }
     }
 
+    /// Requires a physically verified direct pot, as returned by pots().
+    static func isSimple(_ p:Plan,in frame:Frame) -> Bool {
+        guard let pocket=p.pocket else {return false}
+        let obj = frame.balls[p.ball].p, goal = Table.pockets[pocket]
+        let first = obj - frame.balls[0].p, second = goal - obj
+        let alignment = first.unit.dot(second.unit)
+        return first.len < 1.45 && second.len < 1.4 && alignment >= 0.65 &&
+            first.len * second.len / alignment < 0.90
+    }
+
+
+    struct DirectPath {
+        let contact: V
+        let aim: V
+        var obstruction: Ball?
+        var cueBlocked = false
+    }
+
+    /// Replay diagnostic only. Re-create the compensated contact on a
+    /// two-ball table, then check the actual table for balls in either lane.
+    /// Impossible cuts, rails and pocket jaws are not blamed on another ball.
+    static func inspect(_ p:Plan,in frame:Frame) -> DirectPath? {
+        guard let pocket=p.pocket,p.tactic != .bank,frame.balls[p.ball].on else {return nil}
+        let white=frame.balls[0], object=frame.balls[p.ball]
+        let isolated=Field(balls:[white,object],target:frame.target)
+        guard let mouth=Field.mouth(from:object.p,pocket:pocket),
+              let lane=isolated.line(object,pocket,mouth.aim,mouth.width) else {return nil}
+        let contact=white.p+V.dir(lane.bearing)*lane.cueRun
+        var path=DirectPath(contact:contact,aim:mouth.aim)
+        let others=frame.balls.filter{$0.on && $0.id != 0 && $0.id != object.id}
+        func first(_ from:V,_ to:V) -> Ball? {
+            let u=(to-from).unit
+            var best:Ball?, distance=Double.infinity
+            for b in others {
+                let gap=pathDistanceSquared(b.p,from,to)
+                guard gap < (Table.d-0.00006)*(Table.d-0.00006) else {continue}
+                let lateral=(b.p-from).dot(u.perp)
+                let along=(b.p-from).dot(u)-sqrt(max(0,Table.d*Table.d-lateral*lateral))
+                if along<distance {best=b;distance=along}
+            }
+            return best
+        }
+        path.obstruction=first(white.p,contact)
+        path.cueBlocked=path.obstruction != nil
+        if !path.cueBlocked {path.obstruction=first(object.p,mouth.aim)}
+        return path
+    }
 
     /// A player chasing penalty points can ask for play from the new
     /// position even though a miss is no longer called. Take a simple free
@@ -77,10 +124,10 @@ struct Opponent {
     /// retrospectively from a successful snooker.
     static func decision(frame: Frame, skill: Double, style: Style, seed: UInt64,
                      profile: PlayerProfile? = nil)
-        -> (plan: Plan, seeksCover: Bool) {
+        -> (plan: Plan, seeksCover: Bool, insight: MasterPlan?) {
         var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed), profile: profile)
         let plan = player.choose(frame)
-        return (plan, player.seeksCover)
+        return (plan, player.seeksCover, player.insight)
     }
 
     /// Calibration seam for a called route. Use the identical delivery
@@ -88,7 +135,7 @@ struct Opponent {
     static func attempt(_ intended: Plan, frame: Frame, skill: Double, style: Style, seed: UInt64,
                      profile: PlayerProfile? = nil) -> Plan {
         var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed), profile: profile)
-        player.continuing = frame.run > 0
+        player.prepare(frame)
         return player.deliver(intended, on: Field(balls: frame.balls, target: frame.target))
     }
 
@@ -199,6 +246,11 @@ private struct Line {
         let window = tolerance
         let offset = min(window,demands.positive) - min(window,demands.negative)
         return bearing + clamp(0.42 * offset,-0.0018,0.0018)
+    }
+
+    var simple: Bool {
+        cueRun < 1.38 && objectRun < 1.35 && cosine > 0.72 &&
+            cueRun * objectRun / cosine < 0.78 && demands.bridge < 0.65 && demands.traffic < 0.44
     }
 
     var exposed: Bool { cosine < 0.86 || objectRun < 0.18 || cueRun > 1.78 }
@@ -485,6 +537,16 @@ private struct Player {
     private var selected: Line?
     private var cushion: CushionRoute?
     private var retries = 0
+    private var visit: BreakStrategy?
+    private(set) var insight: MasterPlan?
+
+    mutating func prepare(_ frame: Frame) {
+        continuing = frame.run > 0
+        retries = frame.retries
+        if let profile, let scoring = profile.scoring {
+            visit = BreakStrategy(frame, skill: skill, profile: profile, scoring: scoring)
+        }
+    }
 
     init(skill: Double, style: Style, random: Dice, profile: PlayerProfile?) {
         self.skill = skill
@@ -494,6 +556,10 @@ private struct Player {
     }
 
     private var aimSigma: Double { 0.00074 + 0.00236 * (1 - skill) }
+    private var potSigma: Double {
+        guard visit != nil, continuing else { return aimSigma }
+        return max(aimSigma, 0.00142 - 0.00039 * skill)
+    }
     private var safetyBias: Double { style == .safety ? 0.14 : 0 }
     private var planningDepth: Int { 1 + Int((skill * 4).rounded()) }
 
@@ -536,7 +602,7 @@ private struct Player {
 
     private func chance(_ line: Line) -> Double {
         let challenge = difficulty(line, line.plan().shot)
-        let sigma = aimSigma * precision(line.tactic, long: line.cueRun >= Table.l) * challenge.aim
+        let sigma = potSigma * precision(line.tactic, long: line.cueRun >= Table.l) * challenge.aim
         let tolerance = line.tolerance
         let offset = line.aimingYaw - line.bearing
         let left = min(tolerance,line.demands.negative) + offset
@@ -569,14 +635,10 @@ private struct Player {
         var next = 0
         if field.target == 0 {
             next = reds ? 1 : 2
-            if let first = sim.report.potted.first, let index = balls.firstIndex(where: { $0.id == first }) {
-                for value in [Table.value(first), 7, 6, 5, 4, 3, 2] {
-                    let spot = Table.spot(value)
-                    if !balls.contains(where: { $0.on && ($0.p - spot).len < Table.d }) {
-                        balls[index] = Ball(first, spot)
-                        break
-                    }
-                }
+            if let first = sim.report.potted.first, balls.indices.contains(first) {
+                var state = Frame(balls: balls)
+                state.respot(first)
+                balls = state.balls
             }
         } else if field.target > 1 {
             if field.target == 7 { return nil }
@@ -591,6 +653,7 @@ private struct Player {
             let value = Double(Table.value(lane.id)) / 7
             merit *= 0.62 + 0.38 * value
             if let profile { merit += 0.15 * profile.black * (value - 0.70) }
+            if visit?.wantsBlack == true && lane.id != 21 { merit *= 0.62 }
         }
         if target >= 2 {
             // Avoid perfect but fragile lines (bridging over another colour,
@@ -598,6 +661,12 @@ private struct Player {
             let clean = 1 - 0.5 * lane.demands.traffic - 0.5 * lane.demands.bridge
             merit = 0.73 * merit + 0.15 * lane.cosine + 0.08 * clean
                 + 0.09 * min(1, lane.tolerance / 0.004)
+        }
+        if visit != nil {
+            // Prefer room on both sides of the potting line, rather than
+            // parking on a cushion or behind another colour.
+            merit -= 0.11 * lane.demands.bridge + 0.09 * lane.demands.traffic
+            merit += 0.075 * min(1,lane.tolerance/0.004)
         }
         return merit
     }
@@ -624,6 +693,18 @@ private struct Player {
         if !clearance {
             if lane.exposed && count == 1 { result.append(lane.plan(top:-0.50,terminal:0.77)) }
             if let profile {
+                if let visit {
+                    // Deliberate stun and draw speeds for a cluster split,
+                    // plus drag/roll options for a short black-to-red route.
+                    let options = [(2.36,-0.74),(1.62,-0.22),(2.82,0.62),(3.12,-0.68),
+                                   (1.28,-0.48),(2.10,0.32),(3.64,-0.82),(1.90,-0.75)]
+                    let extra = visit.goal == .maximum ? 3 : 0
+                    for (speed,spin) in options.prefix(1 + Int(5.5 * visit.quality) + extra) {
+                        if lane.cosine * speed > 0.62 {
+                            result.append(lane.stroke(speed:speed,top:spin))
+                        }
+                    }
+                }
                 if profile.position >= 0.70 {
                     result.append(lane.plan(top:-0.30, terminal:0.38))
                     result.append(lane.plan(top:0.24, terminal:0.72))
@@ -677,6 +758,7 @@ private struct Player {
         let merit: Double
         let position: Double
         let after: Field?
+        var developed = false
     }
 
     /// Estimate the width of the landing area by bracketing the intended
@@ -713,6 +795,9 @@ private struct Player {
         }
         var threshold = 0.11 + skill * 0.17 + safetyBias + 0.095 * random.normal()
         if let profile { threshold -= (field.target >= 2 ? 0.04 : 0.10) * profile.aggression }
+        // Tour players compare an actual safety with the best playable
+        // attack below. Don't throw away every difficult pot up front.
+        if visit != nil { threshold = 0.055 }
         var candidates: [(Line, Double)] = []
         for lane in lines {
             let odds = chance(lane)
@@ -723,7 +808,24 @@ private struct Player {
             if let profile { urgency += 0.16 * profile.black * reward }
             let judgment = random.normal() * (0.075 - 0.056 * skill)
             let cost = 0.035 * lane.cueRun + 0.014 * lane.objectRun
-            candidates.append((lane, odds + bias + urgency - cost + judgment))
+            if let visit {
+                if field.target == 0 {
+                    let points = Table.value(lane.id)
+                    if points < visit.minimumColour { urgency -= 0.84 }
+                    if points == 7 && visit.goal == .maximum { urgency += 0.42 }
+                    if visit.goal == .century {
+                        if visit.run + visit.left - 7 + points < 100 { urgency -= 0.28 }
+                        else if visit.run + points >= 100 { urgency += 0.11 }
+                        else { urgency += 0.08 * reward }
+                    }
+                }
+                let clean = min(1,lane.tolerance/0.0036)
+                let weight = lane.tactic == .bank ? 1.0 : 0.62
+                let score = odds + weight * bias + urgency + 0.09 * clean - cost + judgment
+                candidates.append((lane,score))
+            } else {
+                candidates.append((lane, odds + bias + urgency - cost + judgment))
+            }
         }
         if candidates.isEmpty { return nil }
         candidates.sort { $0.1 > $1.1 }
@@ -733,13 +835,17 @@ private struct Player {
         let clearance = ordered || toColours
         var weight = clearance ? 0.42 + 0.19 * skill : 0.045 + skill * 0.25 + (style == .position ? 0.11 : 0)
         if let profile { weight += (clearance ? 0.05 : 0.16) * profile.position }
+        if let visit {
+            weight = clearance ? 0.60 : 0.32 + 0.22 * visit.quality + 0.10 * (profile?.position ?? 0)
+        }
+        let clusters = visit == nil || clearance ? [] : field.clusteredReds
         let count = min(candidates.count, planningDepth + 1)
         var future = self
         future.continuing = true
         var routes: [Route] = []
         var current = -Double.infinity
         for (lane, priority) in candidates.prefix(count) {
-            if priority + weight * 1.25 < current { break }
+            if priority + weight * (visit == nil ? 1.25 : 1.65) < current { break }
             for plan in paces(lane,clearance:clearance) {
                 var sim = Physics(balls: field.balls, shot: plan.shot)
                 sim.finish()
@@ -753,11 +859,39 @@ private struct Player {
                 if let profile, !clearance {
                     merit += 0.045 * profile.pace * clamp((plan.shot.speed - 1.95) / 1.25, -1, 1)
                 }
-                routes.append(Route(plan:plan,lane:lane,merit:merit,position:position,after:after))
+                if visit != nil,let after {
+                    // A cue ball crossing several cushions or moving a colour
+                    // has a narrower practical route than a short natural roll.
+                    let impact = field.cue + plan.shot.direction * lane.cueRun
+                    let rails = sim.report.rails.filter { $0==0 }.count
+                    let travel = min(2,(after.cue-impact).len) + 0.55 * Double(rails)
+                    let movedColour = field.live.contains { b in
+                        b.value > 1 && b.id != lane.id && (sim.balls[b.id].p-b.p).len2 > 0.0064
+                    }
+                    let economy = 0.022 + 0.014 * (profile?.position ?? 0)
+                    merit -= economy * travel + (movedColour ? 0.042 : 0)
+                }
+                var developed = false
+                if !clusters.isEmpty && position > 0.52 {
+                    let released = clusters.filter { ball in
+                        let b = sim.balls[ball.id]
+                        return b.on && (b.p - ball.p).len2 > 0.075 * 0.075
+                    }.count
+                    if released >= 2 {
+                        developed = true
+                        // Open the knot while there is a loose red to fall
+                        // back on. Do not reward scattering balls at random.
+                        merit += min(0.14,0.025 * Double(released)) * min(1,position)
+                    }
+                }
+                routes.append(Route(plan:plan,lane:lane,merit:merit,position:position,after:after,developed:developed))
                 current = max(current, merit)
             }
         }
         guard var choice = routes.max(by: { $0.merit < $1.merit }) else { return nil }
+        if let visit {
+            return masterAttack(field,visit,routes,weight:weight)
+        }
         // Position specialists also compare nearby pace errors during the
         // red phase to avoid losing the next pot for a few centimetres.
         if clearance || (field.target < 2 && (profile?.position ?? 0) >= 0.80) {
@@ -777,6 +911,54 @@ private struct Player {
         }
         selected = choice.lane
         return choice.plan
+    }
+
+    /// After a warning, do not persist with a wafer-thin gap between two
+    /// colours. Use the safest broad contact that the player can actually see.
+    private mutating func clearContact(_ field: Field) -> Plan? {
+        var best: (Plan,Double)?
+        for ball in field.legal {
+            let line = ball.p - field.cue
+            let distance = line.len - Table.d
+            guard distance > 0,field.clear(field.cue,field.cue+line.unit*distance,skipping:ball.id) else {continue}
+            for offset in [0.0,0.32,-0.32] {
+                let yaw = line.yaw + asin(offset*Table.d/line.len)
+                let end = field.cue + V.dir(yaw)*distance
+                guard field.clear(field.cue,end,skipping:ball.id) else {continue}
+                let space = field.live.filter { $0.value != ball.value }.map {
+                    pathDistanceSquared($0.p,field.cue,end)
+                }.min() ?? 1
+                let width = clamp((sqrt(space) - Table.d)/0.013,0,1)
+                let speed = launchSpeed(distance:distance,arrival:0.83)
+                let shot = Shot(yaw:yaw,power:Shot.power(forSpeed:speed))
+                var sim=Physics(balls:field.balls,shot:shot)
+                sim.finish()
+                let p=Plan(shot:shot,ball:ball.id,pocket:nil,tactic:.safety)
+                guard field.legalStroke(sim.report,p),sim.report.potted.isEmpty else {continue}
+                let score = width - 0.10 * abs(offset) + 0.25 * leave(sim,field).control
+                if score > (best?.1 ?? -.infinity) {best=(p,score)}
+            }
+        }
+        // A technically visible centre can fit between two colours with
+        // less than a millimetre to spare. The pack is often much wider off
+        // a cushion. The usual read and execution errors still apply.
+        if (best?.1 ?? -1) < 0.30 {
+            var highest = 0.52
+            for route in CushionSearch(balls:field.balls,target:field.target).routes().prefix(32) {
+                let sigma = route.dispersion(read:readError(route),cue:aimSigma)
+                let chance = route.contactEstimate(sigma:sigma)
+                guard chance > highest else {continue}
+                let p = Plan(shot:route.shot,ball:route.target,pocket:nil,tactic:.escape)
+                var sim = Physics(balls:field.balls,shot:p.shot)
+                sim.finish()
+                if field.legalStroke(sim.report,p) && sim.report.potted.isEmpty {
+                    cushion=route
+                    highest=chance
+                    best=(p,chance)
+                }
+            }
+        }
+        return best?.0
     }
 
     // Rehearsed break-off: clip an outside red, turn the white off the
@@ -839,56 +1021,65 @@ private struct Player {
     /// Compare the chance of making the first contact with the cost of
     /// leaving a starter. With multiple reds a broad route into the pack
     /// can be easier to hit but worse for safety than a soft single red.
-    private mutating func escape(_ field:Field, budget:Int) -> Plan? {
-        let candidates = CushionSearch(balls:field.balls,target:field.target).routes()
-        var assessed:[(route:CushionRoute, plan:Plan, merit:Double)]=[]
+    private mutating func escape(_ field: Field, budget: Int) -> Plan? {
+        let candidates = CushionSearch(balls: field.balls, target: field.target).routes()
+        // Early on, opening up a pack can cost the frame. As reds disappear,
+        // the cost of a penalty rises. Weight contact more after a retake,
+        // especially when the opponent already needs snookers.
+        // Collingwood (2022) §4.5.3, doi:10.17635/lancaster/thesis/1679.
+        let reds = field.live.filter { $0.value == 1 }.count
+        let late = clamp((7 - Double(reds)) / 6, 0, 1)
+        let cover = (profile?.cover ?? 0) + (style == .safety ? 0.45 : 0)
+        let contain = (protectingLead ? 0.27 : 0.94 - 0.37 * late) * (1 + 0.10 * cover)
+        let contact = (protectingLead ? 1.10 : 0.39 + 0.32 * late) + 0.16 * Double(min(3, retries))
+        typealias Candidate = (route: CushionRoute, plan: Plan, merit: Double, sigma: Double)
+        var assessed: [Candidate] = []
         for route in candidates.prefix(budget) {
-            let plan=Plan(shot:route.shot,ball:route.target,pocket:nil,tactic:.escape)
-            guard let trial=inspect(plan,field) else {continue}
-            let width=route.margin/max(0.001,hypot(readError(route),aimSigma))
-            let reliability=erf(width/sqrt(2.0))
-            let weight=(protectingLead ? 1.1:0.53) + 0.18*Double(min(3,retries))
-            let merit=trial.score*(protectingLead ? 0.23:0.68) + weight*reliability - 0.26*route.cost
-            assessed.append((route,plan,merit))
+            let plan = Plan(shot: route.shot, ball: route.target, pocket: nil, tactic: .escape)
+            guard let trial = inspect(plan, field) else { continue }
+            let sigma = route.dispersion(read: readError(route), cue: aimSigma)
+            let reliability = route.contactEstimate(sigma: sigma)
+            let merit = trial.score * contain + contact * reliability - 0.26 * route.cost
+            assessed.append((route, plan, merit, sigma))
         }
-        // A roll that only avoids the in-off at one exact pace is fragile.
-        // Test a fixed pair of neighbouring strokes, never the random error
-        // that will be drawn after a route has been selected.
-        var top: (route:CushionRoute,plan:Plan,merit:Double)?
-        for item in assessed.sorted(by:{$0.merit>$1.merit}).prefix(2+Int(skill*3)) {
-            if let top,top.merit >= item.merit {break}
-            var merit=item.merit
-            for side in [-1.0,1.0] {
-                for pace in [-1.0,1.0] {
+        // Check four nearby lines and paces for fouls and easy starters.
+        // The actual stroke error is drawn only afterwards.
+        var top: Candidate?
+        for var item in assessed.sorted(by: { $0.merit > $1.merit }).prefix(2 + Int(skill * 3)) {
+            if let top, top.merit >= item.merit { break }
+            for side in [-1.0, 1.0] {
+                for pace in [-1.0, 1.0] {
                     var probe = item.plan.shot
-                    probe.yaw += side * readError(item.route) * (side==pace ? 0.75 : 0.38)
-                    probe.power = Shot.power(forSpeed:probe.speed * (1 + pace * (0.06-0.04*skill)))
-                    var sim = Physics(balls:field.balls,shot:probe)
+                    probe.yaw += side * item.sigma * (side == pace ? 0.88 : 0.43)
+                    probe.power = Shot.power(forSpeed: probe.speed * (1 + pace * (0.06 - 0.04 * skill)))
+                    var sim = Physics(balls: field.balls, shot: probe)
                     sim.finish()
-                    if !field.legalStroke(sim.report,item.plan) {
-                        merit -= (sim.report.potted.contains(0) ? 0.20:0.05) + 0.08*skill
+                    if !field.legalStroke(sim.report, item.plan) {
+                        item.merit -= (sim.report.potted.contains(0) ? 0.20 : 0.05) + 0.08 * skill
+                    } else if sim.report.potted.isEmpty {
+                        let danger = max(0, -leave(sim, field).control)
+                        item.merit -= contain * (0.09 + 0.095 * skill) * danger
                     }
                 }
             }
-            if top == nil || merit>top!.merit {top=(item.route,item.plan,merit)}
+            if item.merit > (top?.merit ?? -Double.infinity) { top = item }
         }
-        if let top {cushion=top.route;return top.plan}
-        if let first=candidates.first {
-            cushion=first
-            return Plan(shot:first.shot,ball:first.target,pocket:nil,tactic:.escape)
+        if let top { cushion = top.route; return top.plan }
+        if let first = candidates.first {
+            cushion = first
+            return Plan(shot: first.shot, ball: first.target, pocket: nil, tactic: .escape)
         }
         return nil
     }
 
-    /// Error reading the rebound, in radians, distinct from cue delivery.
-    /// It grows with the return leg and each extra cushion. Watching a
-    /// previous failure on the same setup improves the read but never
-    /// eliminates execution error. No actual outcome is queried here.
-    private func readError(_ route:CushionRoute) -> Double {
-        let skillError=0.0048 + 0.021*(1-skill)
-        let feedback=1/sqrt(1+0.65*Double(min(4,retries)))
-        let trained=style == .safety || style == .bank ? 0.87:1.0
-        let reach=clamp(0.76+route.length*0.10,0.85,1.15)
+    /// A rebound is less predictable than a straight pot even at elite
+    /// level. Retakes help calibrate the read, but cannot reveal a perfect
+    /// line. These coefficients model uncertainty, not observed tour rates.
+    private func readError(_ route: CushionRoute) -> Double {
+        let skillError = 0.011 + 0.017 * (1 - skill)
+        let feedback = 0.66 + 0.34 / sqrt(1 + 1.50 * Double(min(4, retries)))
+        let trained = style == .safety || style == .bank ? 0.91 : 1.0
+        let reach = clamp(0.88 + (route.length - 1.65) * 0.21, 0.88, 1.30)
         return skillError * route.complexity * feedback * trained * reach
     }
 
@@ -1096,8 +1287,7 @@ private struct Player {
     }
 
     mutating func choose(_ original: Frame) -> Plan {
-        continuing = original.run > 0
-        retries = original.retries
+        prepare(original)
         var frame = original
         if frame.inHand { positionWhite(&frame) }
         let field = Field(balls: frame.balls, target: frame.target)
@@ -1109,11 +1299,18 @@ private struct Player {
         if frame.freeBallAvailable, let free = freeBallAttack(frame, field) {
             pick = deliver(free, on: field)
         } else if let away = playAway(frame, field) {
+            if visit != nil { insight = MasterPlan(intended:away, reason:.touching) }
             pick = deliver(away, on: field)
+        } else if visit != nil,frame.missWarning,let contact = clearContact(field) {
+            insight = MasterPlan(intended:contact,reason:.warning)
+            pick = deliver(contact,on:field)
         } else {
             pick = choose(field)
         }
-        if frame.inHand && field.cue != original.balls[0].p { pick.cuePlacement = field.cue }
+        if frame.inHand && field.cue != original.balls[0].p {
+            pick.cuePlacement = field.cue
+            insight?.intended.cuePlacement = field.cue
+        }
         return pick
     }
 
@@ -1121,10 +1318,21 @@ private struct Player {
         var pick: Plan
         if !field.opening, !needsSnookers, let offensive = attack(field) { pick = offensive }
         else { pick = defend(field) }
+        if let visit, pick.pocket != nil { pick = compareSafety(pick,field,visit) }
         return deliver(pick, on: field)
     }
 
     mutating func deliver(_ intention: Plan, on field: Field) -> Plan {
+        if visit != nil && insight == nil {
+            let why: ShotReason
+            if intention.freeBall != nil { why = .freeBall }
+            else if intention.tactic == .escape { why = .escape }
+            else if field.opening { why = .opening }
+            else if needsSnookers { why = .penalties }
+            else if seeksCover { why = .cover }
+            else { why = .noRoute }
+            insight = MasterPlan(intended:intention,reason:why)
+        }
         var pick = intention
         let point = field.live.first(where: { $0.id == pick.ball })?.p ?? .zero
         let distance = (point - field.cue).len
@@ -1140,14 +1348,19 @@ private struct Player {
             if let line = route {
                 let shape = difficulty(line, pick.shot)
                 demand = shape.aim
+                if visit != nil,continuing {
+                    let load = clamp((pick.shot.speed - 1.42)/1.85,0,1)
+                    let minimum = 0.435 - 0.165 * skill + 0.082 * load
+                    cueControl = max(cueControl,minimum)
+                }
                 cueControl *= shape.pace
                 tail = 0.024 + 0.024 * (1 - skill) + 0.11 * shape.risk
             }
         }
-        var angle = aimSigma * styleFactor * demand
+        var angle = (pick.pocket == nil ? aimSigma : potSigma) * styleFactor * demand
         if pick.tactic == .escape, let cushion {
-            angle = hypot(angle,readError(cushion))
-            cueControl *= 1 + 0.12 * Double(cushion.rails)
+            angle = cushion.dispersion(read: readError(cushion), cue: angle)
+            cueControl = hypot(cueControl, 0.16) * (1 + 0.14 * Double(cushion.rails) + 0.32 * cushion.bridge)
             tail += 0.018 * Double(cushion.rails)
         }
         let speed = pick.shot.speed * clamp(1 + 0.087 * cueControl * random.normal(), 0.68, 1.35)
@@ -1159,6 +1372,244 @@ private struct Player {
         pick.shot.spin += V(0.051 * random.normal(), 0.12 * random.normal()) * cueControl
         pick.shot.spin /= max(1, pick.shot.spin.len)
         return pick
+    }
+}
+
+
+private extension Field {
+    var clusteredReds: [Ball] {
+        let reds = live.filter { $0.value == 1 }
+        guard reds.count >= 3 else { return [] }
+        return reds.filter { b in
+            reds.contains { $0.id != b.id && ($0.p - b.p).len2 < 0.0081 }
+        }
+    }
+}
+
+private extension Player {
+    struct Reply {
+        var value: Double = 0
+        var next: Plan?
+        var following: Int?
+        var spare: Plan?
+        var wide: Bool?
+    }
+
+    /// After a red, verify a real pot on a colour AND look for a red with
+    /// that colour re-spotted. Reverse the sequence after a colour. Only
+    /// shortlist distinct landing areas before doing this more expensive ply.
+    func reply(_ after: Field, _ visit: BreakStrategy) -> Reply {
+        let ordered = after.target >= 2
+        let lanes = after.lines(banking:false).map {
+            ($0, positionalValue($0,target:after.target))
+        }.sorted { $0.1 > $1.1 }
+        var best = Reply()
+        let depth = ordered ? 2 : (visit.quality > 0.69 ? 3 : 2)
+        for (lane,base) in lanes.prefix(depth) {
+            if base * 1.16 < best.value { break }
+            let options: [Plan]
+            if ordered && after.target < 7 {
+                options = paces(lane,clearance:true,forecast:true)
+            } else {
+                options = [lane.plan(),lane.plan(top:-0.55,terminal:0.77),
+                           lane.plan(top:0.48,terminal:0.40),lane.stroke(speed:2.47,top:-0.68),
+                           lane.plan(top:-0.32,terminal:0.35),lane.stroke(speed:2.93,top:0.61)]
+            }
+            for p in options {
+                var second = Physics(balls:after.balls,shot:p.shot)
+                second.finish()
+                guard after.verifiedPot(second.report,p) else { continue }
+                let board = afterPot(second,after)
+                var third: Int?
+                var value: Double = board == nil ? 1 : 0
+                if let board {
+                    for route in board.lines(banking:false) {
+                        let score = positionalValue(route,target:board.target)
+                        if score > value { value = score; third = route.id }
+                    }
+                }
+                let simple = lane.simple ? 0.063 : 0
+                let grade = base * (0.44 + 0.56 * min(1.23,value)) + simple
+                if grade > best.value { best = Reply(value:grade,next:p,following:third) }
+                if value > 1.16 || board == nil { break }
+            }
+        }
+        return best
+    }
+
+    /// Try a slightly shorter and longer cue-ball finish. A leave is
+    /// forgiving only if the SAME next ball and pocket remain inviting on
+    /// both sides. Having an unrelated bailout is useful but not equivalent.
+    private func landing(_ route: Route, _ field: Field, _ next: Plan?) -> (value: Double, wide: Bool) {
+        var total = 0.0, retained = 0
+        for sign in [-1.0,1.0] {
+            var probe = route.plan
+            let factor = sign * (0.052 - 0.026 * skill)
+            probe.shot.power = Shot.power(forSpeed:probe.shot.speed * (1+factor))
+            probe.shot.spin.y += factor
+            probe.shot.yaw += sign * potSigma * 0.38
+            var sim = Physics(balls:field.balls,shot:probe.shot)
+            sim.finish()
+            guard field.verifiedPot(sim.report,probe),let after = afterPot(sim,field) else {
+                if sim.report.potted.contains(0) { total -= 0.50 }
+                continue
+            }
+            var best = 0.0, same = 0.0
+            for line in after.lines(banking:false) {
+                let value = positionalValue(line,target:after.target)
+                best = max(best,value)
+                if line.id == next?.ball && line.pocket == next?.pocket {
+                    same = value
+                    if line.simple && chance(line) > 0.78 { retained += 1 }
+                }
+            }
+            total += 0.62 * best + 0.38 * same
+        }
+        return (total/2,retained==2)
+    }
+
+    /// A spare red must have been loose before the shot and be a distinct,
+    /// reachable, physically playable ball after the split and colour re-spot.
+    func spareRed(_ before:Field, _ after:Field, primary:Plan) -> Plan? {
+        guard after.target == 1 else {return nil}
+        let choices = after.lines(banking:false).filter { lane in
+            guard lane.id != primary.ball,lane.simple else {return false}
+            let old = before.balls[lane.id].p
+            return (old-after.balls[lane.id].p).len2 < 0.0025 && !before.live.contains {
+                $0.id != lane.id && $0.value == 1 && ($0.p-old).len2 < 0.010
+            }
+        }.sorted { $0.tolerance > $1.tolerance }
+        for candidate in choices.prefix(2) {
+            let p = candidate.plan()
+            var check = Physics(balls:after.balls,shot:p.shot)
+            check.finish()
+            if after.verifiedPot(check.report,p) {return p}
+        }
+        return nil
+    }
+
+    private mutating func masterAttack(_ field: Field, _ visit: BreakStrategy, _ routes: [Route], weight: Double) -> Plan? {
+        var future = self
+        future.continuing = true
+        let ranked = routes.sorted { $0.merit > $1.merit }
+        var seen = [(Int,V)]()
+        var best = -Double.infinity
+        var winner: Route?
+        var outlook = Reply()
+        for route in ranked {
+            if route.merit + 0.25 * weight < best { break }
+            var score = route.merit
+            var reply = Reply()
+            if let after = route.after {
+                if seen.contains(where: { $0.0 == route.lane.id && ($0.1-after.cue).len2 < 0.004 }) { continue }
+                seen.append((route.lane.id,after.cue))
+                reply = future.reply(after,visit)
+                let zone = future.landing(route,field,reply.next)
+                score += weight * (0.41 * (zone.value - route.position) + 0.51 * (reply.value - route.position))
+                if let p = reply.next {
+                    reply.wide = zone.wide
+                    reply.spare = future.spareRed(field,after,primary:p)
+                    if zone.wide { score += 0.038 + 0.036 * (profile?.position ?? 0) }
+                    if reply.spare != nil { score += route.developed ? 0.105 : 0.041 }
+                } else { score -= 0.10 }
+            }
+            if score > best { winner = route; best = score; outlook = reply }
+            if seen.count >= 2 + Int(2.4 * visit.quality) + (visit.goal == .maximum ? 2 : 0) { break }
+        }
+        guard let choice = winner else { return nil }
+        selected = choice.lane
+        let plan = choice.plan
+        let odds = chance(choice.lane)
+        let points = Table.value(plan.ball)
+        let left = field.target == 1 ? visit.left - 8 : visit.left - (field.target == 0 ? 7 : points)
+        let clinch = !visit.settled && visit.margin + points > left
+        let primary: ShotReason
+        if clinch { primary = .win }
+        else if visit.minimumColour > 2 && points >= visit.minimumColour { primary = .points }
+        else if choice.developed { primary = .develop }
+        else if outlook.next != nil { primary = .shape }
+        else { primary = .straight }
+        let alternate = ranked.first { $0.plan.ball != plan.ball || $0.plan.pocket != plan.pocket } ??
+            ranked.first { candidate in
+                guard let a=choice.after,let b=candidate.after else {return false}
+                return (a.cue-b.cue).len > 0.24
+            }
+        var goal = visit.goal
+        if goal == .maximum && ((field.target == 0 && plan.ball != 21) ||
+                               (field.target == 1 && outlook.next?.ball != 21)) { goal = .frame }
+        if goal == .century && field.target == 0 && visit.run + left + points < 100 { goal = .frame }
+        insight = MasterPlan(intended:plan,reason:primary,goal:goal,alternative:alternate?.plan,
+                             next:outlook.next,following:outlook.following,
+                             difficulty:odds < 0.45 ? 2 : (odds < 0.8 ? 1 : 0), opensReds:choice.developed,
+                             insurance:outlook.spare,wideLanding:outlook.wide)
+        return plan
+    }
+
+    /// Bracket a marginal pot at either jaw. These are deterministic probes
+    /// outside the pocket, never the future error of the actual stroke.
+    func costOfMiss(_ lane: Line, _ p: Plan, _ field: Field) -> (risk: Double, covers: Bool) {
+        var danger = 0.0, examples = 0, tight = 0
+        for sign in [-1.0,1.0] {
+            var shot = p.shot
+            shot.yaw = lane.bearing + sign * max(0.0006,lane.tolerance * 1.48)
+            var sim = Physics(balls:field.balls,shot:shot)
+            sim.finish()
+            if field.verifiedPot(sim.report,p) { continue }
+            examples += 1
+            if !field.legalStroke(sim.report,p) { danger += 1; continue }
+            let result = leave(sim,field)
+            let risk = clamp(0.34 - result.control - 0.35 * result.cover,0,1)
+            if risk < 0.31 { tight += 1 }
+            danger += risk
+        }
+        return (examples == 0 ? 0.45 : danger/Double(examples),tight == 2)
+    }
+
+    /// An attacking specialist can decline an exposed long red and a safety
+    /// specialist can take one on if their defensive alternative is worse.
+    mutating func compareSafety(_ p: Plan, _ field: Field, _ visit: BreakStrategy) -> Plan {
+        guard let lane = selected, let profile, let attack = insight else { return p }
+        let odds = chance(lane)
+        guard odds < 0.81 || attack.next == nil && field.target < 2 && odds < 0.91 else { return p }
+        var other = self
+        other.selected = nil
+        other.insight = nil
+        let safe = other.defend(field)
+        guard safe.tactic == .safety else { return p }
+        var sim = Physics(balls:field.balls,shot:safe.shot)
+        sim.finish()
+        guard field.legalStroke(sim.report,safe), sim.report.potted.isEmpty else { return p }
+        let layout = leave(sim,field)
+        let miss = costOfMiss(lane,p,field)
+        let long = clamp((lane.cueRun - 1.16)/1.06,0,1)
+        let defence = clamp(0.40 + layout.control + (0.36 + 0.16*profile.cover)*layout.cover,0,1)
+        let comfort = lane.tactic == .bank ? profile.doubles : (lane.tactic == .middle ? profile.middle : profile.long * long)
+        // Compare a re-usable leave with the risk of putting the other player
+        // straight in. A difficult black is not equivalent to an opening red.
+        var threshold = 0.144 + 0.215 * defence + 0.16 * (miss.risk - 0.38)
+        threshold -= 0.072 * profile.aggression + 0.027 * comfort
+        // If the only safety actually sells out, even a cautious player
+        // may as well take the pot on.
+        if layout.control < -0.25 && layout.cover < 0.20 { threshold -= 0.10 }
+        if attack.next == nil && field.target != 7 { threshold += 0.048 }
+        if attack.next != nil && visit.building { threshold -= 0.055 }
+        if field.target >= 2 || field.target == 0 { threshold -= 0.064 }
+        if attack.reason == .win || attack.reason == .points { threshold -= 0.07 }
+        if protectingLead && !continuing { threshold += 0.10 }
+        if visit.settled && continuing { threshold -= 0.14 }
+        if visit.margin < -visit.left/2 { threshold -= 0.045 }
+        threshold += random.normal() * (0.072 - 0.028 * skill)
+        if odds >= clamp(threshold,0.08,0.76) {
+            insight?.alternative = safe
+            insight?.twoWay = miss.covers
+            if odds < 0.52 && attack.reason != .win && attack.reason != .points { insight?.reason = .counter }
+            return p
+        }
+        selected = nil
+        seeksCover = other.seeksCover
+        let why: ShotReason = protectingLead ? .protect : (seeksCover ? .cover : .risk)
+        insight = MasterPlan(intended:safe,reason:why,alternative:p,difficulty:attack.difficulty)
+        return safe
     }
 }
 

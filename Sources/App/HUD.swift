@@ -146,6 +146,15 @@ extension Overlay {
         }
         button("pause",rect(30,40,42,40),"","pause.fill",.small)
         button("help",rect(81,40,42,40),"","questionmark.circle",.small)
+        if game.canStudy {
+            let drawVisible=cueView && m.mode == .world && game.season.draw != nil
+            let studyBox:NSRect
+            if drawVisible {studyBox=rect(215,103,136,39)}
+            else if !cueView && !playing {studyBox=rect(w-176,87,147,35)}
+            else {studyBox=rect(132,40,147,40)}
+            button("study",studyBox,"大师思路  T","book",
+                   game.settings.studyPauses == true ? .chosen:.small,size:14)
+        }
         if game.replay != nil {
             label("上一杆回放",centerX,51,23,Ink.paper,.semibold,.center)
             label("仅回放，不重复计分",centerX,84,14,Ink.muted,.medium,.center)
@@ -161,7 +170,7 @@ extension Overlay {
             let panel=rect(centerX-251,40,502,49)
             card(panel,Ink.deep.a(0.91),8,Ink.line)
             card(rect(centerX-57,40,114,49),Ink.panel,6)
-            label("你",left.x,65,18,f.turn==0 ? Ink.gold:Ink.paper,.semibold,.center)
+            label(game.playerName,left.x,65,18,f.turn==0 ? Ink.gold:Ink.paper,.semibold,.center,width:103)
             if let id=m.rival.proID,let p=Pro.byID(id) {
                 headshot(id,V(centerX+140,65),33,ring:f.turn==1 ? Ink.gold:Ink.line)
                 label(p.short,centerX+194,65,16,f.turn==1 ? Ink.gold:Ink.paper,.semibold,.center,width:67)
@@ -218,11 +227,17 @@ extension Overlay {
             return
         }
         if playing {
-            let who=game.cpu ? m.rival.name : "你"
+            let who=game.cpu ? m.rival.name : game.playerName
             let tact=game.activeShot
             let text=game.cpu ? game.plan.map{game.seeksCover ? "尝试做斯诺克":$0.tactic.title} ?? "观察球局":(game.motion == .windup ? "运杆":"出杆")
-            label(who+"  ·  "+text,centerX,h-75,18,Ink.paper,.semibold,.center)
-            if game.plan != nil || !game.cpu {label("力度 "+powerText(tact.power),centerX,h-45,14,Ink.muted,.number,.center)}
+            if game.cpu,let thought=game.insight {
+                label(who+"  ·  "+thought.shortTitle,centerX,h-79,18,Ink.lit,.semibold,.center,width:535)
+                let line=thought.headline+"    ·    "+thought.intended.tip+"  "+powerText(thought.intended.shot.power)
+                label(line,centerX,h-46,15,Ink.paper,.medium,.center,width:572)
+            } else {
+                label(who+"  ·  "+text,centerX,h-75,18,Ink.paper,.semibold,.center)
+                if game.plan != nil || !game.cpu {label("力度 "+powerText(tact.power),centerX,h-45,14,Ink.muted,.number,.center)}
+            }
             if game.cpu {
                 button("speed",rect(w-278,h-93,96,43),speedName(game.settings.speedAI),"gauge.with.dots.needle.50percent",.small,size:14)
             }

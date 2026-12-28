@@ -59,6 +59,7 @@ struct RulesTests {
         var f = Frame()
         for red in 1...15 {
             let old = f.remaining
+            check(f.maximumLive,"still on a maximum before pair \(red)")
             let a = hit(&f, [red], [red])
             check(a.points == 1 && f.turn == 0 && f.target == 0 && !f.balls[red].on, "red \(red)")
             check(f.remaining == old - 1, "colour bonus after red \(red)")
@@ -87,8 +88,17 @@ struct RulesTests {
         let foul = hit(&bonus, [19])
         check(foul.penalty == 5 && bonus.freeBallAvailable && bonus.remaining == 155,
               "full rack plus free ball")
+        check(!bonus.maximumLive,"free ball is not a standard maximum")
         hit(&bonus, [19], [19], free:19)
         hit(&bonus, [21], [21])
+        var apparent=bonus
+        hit(&apparent,[1],[1]);hit(&apparent,[16],[16])
+        hit(&apparent,[2],[2]);hit(&apparent,[18],[18])
+        check(apparent.run+apparent.remaining==147 && !apparent.maximumLive,
+              "147 points available after a free ball and lower colours is not a maximum")
+        var doubled=Frame()
+        hit(&doubled,[1],[1,2])
+        check(!doubled.maximumLive,"two reds in one shot lose the maximum")
         for red in 1...15 { hit(&bonus, [red], [red]); hit(&bonus, [21], [21]) }
         for id in 16...21 { hit(&bonus, [id], [id]) }
         check(bonus.winner == 1 && bonus.run == 155 && bonus.high == [0,155] &&

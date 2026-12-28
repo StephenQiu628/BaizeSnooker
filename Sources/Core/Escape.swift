@@ -9,11 +9,29 @@ struct CushionRoute {
     let rails: Int
     let length: Double
     let afterFirst: Double
-    let margin: Double   // half-width of a connected corridor, radians
+    let margin: Double       // radians to the nearer edge of this corridor
+    let farMargin: Double    // longer on the other side when aiming off centre
+    let bridge: Double       // obstruction behind the white, 0 (clear) to 1
+
+    // Error in the normal/tangential speed ratio matters most at an
+    // oblique angle. A long return leg amplifies an imperfect read.
     var complexity: Double {
-        let returnFraction = afterFirst / max(0.05,length)
-        return 0.56 + 0.85 * returnFraction + 0.29 * Double(rails - 1)
+        let returnFraction = afterFirst / max(0.05, length)
+        let d = shot.direction
+        let oblique = 2 * abs(d.x * d.y)
+        return 0.55 + (0.55 + 0.40 * oblique) * returnFraction + 0.25 * Double(rails - 1)
     }
+
+    func dispersion(read: Double, cue: Double) -> Double {
+        hypot(read, cue) * (1 + 0.30 * bridge)
+    }
+
+    // An aiming estimate, never used for deciding what actually happened.
+    func contactEstimate(sigma: Double) -> Double {
+        let z = max(1e-6, sigma) * sqrt(2)
+        return 0.5 * (erf(margin / z) + erf(farMargin / z))
+    }
+
     var cost: Double {
         // An unnecessarily firm short escape brings extra pockets and
         // double kisses into play, even if the exact hit looks safe.
@@ -132,6 +150,20 @@ struct CushionSearch {
         return nil
     }
 
+    // A bridge hand close to the rail, or another ball along the back
+    // stroke, makes pace and direction harder to reproduce.
+    private func bridge(_ direction: V) -> Double {
+        let hand = cue - 0.13 * direction
+        let rail = min(Table.w - abs(hand.x), Table.l - abs(hand.y)) - Table.r
+        var impeded = clamp(1 - rail / 0.08, 0, 1)
+        for ball in objects {
+            let v = ball.p - cue
+            let room = (v + direction * clamp(-v.dot(direction), 0, 0.22)).len
+            impeded = max(impeded, 1 - room / 0.04)
+        }
+        return impeded
+    }
+
     /// A geometric suggestion is never enough to order a retake. Verify
     /// actual first contact and the absence of an in-off or a wrong pot.
     private func verified(_ route:CushionRoute) -> Bool {
@@ -164,7 +196,9 @@ struct CushionSearch {
                     guard let hit=trace(angle,speed) else {continue}
                     let s=Shot(yaw:angle,power:Shot.power(forSpeed:speed))
                     let route=CushionRoute(shot:s,target:hit.object,rails:hit.count,length:hit.run,
-                                           afterFirst:hit.run-hit.first,margin:step*half*(1-abs(offset)))
+                                           afterFirst:hit.run-hit.first,margin:step*half*(1-abs(offset)),
+                                           farMargin:step*half*(1+abs(offset)),
+                                           bridge:proofOnly ? 0 : bridge(s.direction))
                     if proofOnly {
                         if verified(route) {results.append(route);return true}
                     } else { results.append(route) }

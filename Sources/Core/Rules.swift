@@ -36,6 +36,18 @@ struct Frame: Codable, Equatable {
     private var replacementAllowed = false
     private var previousFullMiss = false
     private var drawSeed: UInt64
+    // Distinct from the stroke RNG. A player's form persists for one
+    // scoring visit, including after closing and reopening the match.
+    var visitKey: UInt64 {
+        drawSeed ^ (UInt64(truncatingIfNeeded:scores[turn]-run) &* 0x9e3779b97f4a7c15)
+            ^ (UInt64(truncatingIfNeeded:scores[1-turn]) &* 0x94d049bb133111eb)
+            ^ (turn == 1 ? 0xbf58476d1ce4e5b9 : 0)
+    }
+    private var bonusInBreak: Bool?
+    var maximumLive: Bool {
+        winner == nil && !tieBreak && !freeBallAvailable && !(run > 0 && bonusInBreak == true)
+            && run + remaining == 147
+    }
 
     init(first: Int = 0, seed: UInt64 = 0x147, balls: [Ball] = Table.rack()) {
         self.balls = balls
@@ -287,6 +299,8 @@ struct Frame: Codable, Equatable {
         } else if !pots.isEmpty {
             outcome.points = oldTarget == 1 ? pots.count : value
             scores[striker] += outcome.points
+            if run == 0 { bonusInBreak = nil }
+            if free != nil { bonusInBreak = true }
             run += outcome.points
             high[striker] = max(high[striker], run)
             outcome.message = (free.map { pots.contains($0) } == true ? "自由球" : Table.names[value])
@@ -350,7 +364,9 @@ struct Frame: Codable, Equatable {
         if let p = visitD(where: { _ in true }) { place(p) }
     }
 
-    private mutating func respot(_ id: Int) {
+    // The planner must respect blocked spots, including the all-spots-
+    // occupied case, before checking the next red.
+    mutating func respot(_ id: Int) {
         let own = Table.spot(Table.value(id))
         balls[id].on = false
         if vacant(own) { balls[id] = Ball(id, own); return }
@@ -485,13 +501,28 @@ struct Frame: Codable, Equatable {
     }
 
     /// A very thin cut still counts for a miss, but not a three-miss warning.
-    /// Visibility can only change at a tangent or a crossing between the
-    /// target and blocker circles. Test each resulting interval, not a grid.
+    /// Split the target into angular intervals at tangencies, blocker
+    /// intersections and the limits of the cue ball's path by each rail.
     private func visibleCut(_ v: V, from start: V) -> Bool {
         let d = Table.d, a = asin(d / v.len), u = v.unit
         var angles = [-a, 0, a]
         func angle(_ p: V) -> Double { atan2(u.perp.dot(p), u.dot(p)) }
         func cut(_ x: Double) { if abs(x) < a { angles.append(x) } }
+        // The middle of a gap beside a blocker can hit the rail first,
+        // even when a narrow slice of that gap still reaches the object.
+        // Intersect its contact circle with the white's centre limit.
+        // clear() still tests the actual cushion faces, jaws and pockets.
+        func railCuts(_ axis: V, _ limit: Double) {
+            let centre = (start + v).dot(axis)
+            let offset = (centre < 0 ? -limit : limit) - centre
+            guard abs(offset) < d else { return }
+            let middle = v + axis * offset
+            let side = axis.perp * sqrt(max(0, d*d - offset*offset))
+            cut(angle(middle - side))
+            cut(angle(middle + side))
+        }
+        railCuts(V(1,0), Table.w - Table.r)
+        railCuts(V(0,1), Table.l - Table.r)
         for b in balls where b.on && b.id > 0 && !on(b) {
             let p = b.p - start, phi = angle(p)
             let half = asin(min(1, d / max(p.len, 1e-15)))

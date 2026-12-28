@@ -51,7 +51,7 @@ extension Overlay {
         let bottom=y+517
         stroke(x,bottom-17,span,0)
         var text="点击球员查看资料   ·   其他球桌随你的比赛逐局模拟"
-        if let id=draw.champion {text="本届冠军    "+(Pro.byID(id)?.name ?? "你")}
+        if let id=draw.champion {text="本届冠军    "+(Pro.byID(id)?.name ?? game.playerName)}
         else if let opponent=draw.opponent(career.round) {
             text="你的对手    \(opponent.short)    ·    \(opponent.signature)"
             if let i=draw.playerIndex(career.round),career.round<4 {
@@ -81,7 +81,7 @@ extension Overlay {
             let winner=tie.winner==id
             let color=id==0 ? Ink.gold:winner ? Ink.green:(tie.done || id<0 ? Ink.dim:Ink.paper)
             let p=Pro.byID(id)
-            let name=id==0 ? "你":p?.short ?? "第 \(index*2+side+1) 场胜者"
+            let name=id==0 ? game.playerName:p?.short ?? "第 \(index*2+side+1) 场胜者"
             let x=left ? box.minX+51:box.maxX-51
             if id>=0 {headshot(id,V(x,y),33,ring:id==0 ? Ink.gold:Ink.line)}
             let hot="profile.\(id)"
@@ -119,7 +119,7 @@ extension Overlay {
             let left=x+Double(side)*(col+54),cx=left+col/2
             let p=Pro.byID(id)
             let color=winner ? Ink.gold:Ink.paper
-            let name=p?.name ?? (id==0 ? "你":(side==0 ? "上半区胜者":"下半区胜者"))
+            let name=p?.name ?? (id==0 ? game.playerName:(side==0 ? "上半区胜者":"下半区胜者"))
             headshot(id,V(cx,y+52),103,ring:winner ? Ink.gold:Ink.line)
             label(name,cx,y+137,26,color,.serif,.center,width:col-40)
             let subtitle=winner ? "冠军":(final.done ? "亚军":(p?.signature ?? (id==0 ? "本地球手":"待定")))
@@ -134,7 +134,7 @@ extension Overlay {
                    let j=t.ids.firstIndex(of:id) {
                     let other=t.ids[1-j]
                     headshot(other,V(left+171,cy),30)
-                    label(Pro.byID(other)?.short ?? "你",left+200,cy,16,Ink.paper,.medium)
+                    label(Pro.byID(other)?.short ?? game.playerName,left+200,cy,16,Ink.paper,.medium,width:col-294)
                     label("\(t.frames[j]) – \(t.frames[1-j])",left+col-3,cy,17,Ink.green,.number,.right)
                 } else {
                     label("待定",left+158,cy,15,Ink.dim)

@@ -30,6 +30,13 @@ enum AudioMixTests {
         reviewCall([])
         sample.frame.run=8
         reviewCall(["Player one, eight"])
+        game.setPlayerName("  Alex   Lee  ")
+        reviewCall(["Alex Lee, eight"])
+        calls=[]
+        game.referee.frameWon(0,pro:2,done:true,option:.all,volume:0.5)
+        precondition(calls==["Frame and match, Alex Lee"] && game.playerName=="Alex Lee")
+        game.setPlayerName("")
+        precondition(game.playerName=="你")
         for n in 4...7 {
             sample.ruling=Ruling(penalty:n,miss:n==5)
             reviewCall([n==5 ? "Foul and a miss":"Foul","Player one, eight","Judd Trump, "+ScoreCaller.words(n)])

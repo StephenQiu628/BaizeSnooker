@@ -80,6 +80,12 @@ private struct Stats {
             precondition((0...1).contains(p.shot.power) && p.shot.yaw.isFinite && p.shot.spin.len <= 1.00001)
             let snooker = !f.inHand && !f.freeBallAvailable && f.isSnookered()
             let blocked = snooker && !f.hasDirectContact(fullOnly:false)
+            #if RECORD_HIDDEN_LAYOUTS
+            if blocked {
+                let file = "fixtures/\(profile.style.rawValue)-\(seed)-\(count).json"
+                try! JSONEncoder().encode(f).write(to:URL(fileURLWithPath:file))
+            }
+            #endif
             let range = (f.balls[p.ball].p - f.balls[0].p).len
             let previous = f.run > 0
             let target = f.target

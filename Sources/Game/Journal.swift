@@ -145,7 +145,20 @@ final class Season:Codable {
         func safe(_ s:Shot) -> Bool {
             s.yaw.isFinite && (0...1).contains(s.power) && s.spin.len<=1.000001
         }
+        func validPlan(_ p:Plan)->Bool {
+            safe(p.shot) && (1...21).contains(p.ball) && (p.pocket.map { (0...5).contains($0) } ?? true)
+            && (p.freeBall.map { (16...21).contains($0) } ?? true)
+            && (p.cuePlacement.map { abs($0.x) <= 1 && abs($0.y) <= 1.9 } ?? true)
+        }
         func validStroke(_ s:Stroke)->Bool {
+            if let plan=s.insight {
+                guard validPlan(plan.intended),plan.intended.ball==s.choice?.id,
+                      plan.intended.tactic==s.tactic,plan.intended.pocket==s.choice?.pocket,
+                      plan.next.map(validPlan) ?? true,plan.alternative.map(validPlan) ?? true,
+                      plan.insurance.map(validPlan) ?? true,
+                      plan.following.map({(1...21).contains($0)}) ?? true,
+                      plan.difficulty.map({(0...2).contains($0)}) ?? true else {return false}
+            }
             if let choice=s.choice {
                 guard (1...21).contains(choice.id),choice.pocket.map({(0...5).contains($0)}) ?? true else {return false}
             }
@@ -163,7 +176,11 @@ final class Season:Codable {
                   m.frames.allSatisfy({(0...m.bestOf/2+1).contains($0)}),
                   (0...1).contains(m.rival.skill),(0...10000).contains(m.rival.rating),
                   (0...1_000_000_000).contains(m.drillShots) else {return false}
-            if let history=m.memo {
+            if let notes=m.studies {
+                guard m.rival.proID != nil,notes.count<=Match.studyLimit,
+                      notes.allSatisfy({ $0.frame.turn==1 && $0.stroke.insight != nil }) else {return false}
+            }
+            for history in (m.studies ?? []) + [m.memo].compactMap({$0}) {
                 let r=history.report
                 guard sane(history.frame),validStroke(history.stroke),
                       r.first.allSatisfy({(1...21).contains($0)}),

@@ -7,6 +7,30 @@ extension Overlay {
         let i=Int(a.last ?? "") ?? 0
         let g=game
         switch op {
+        case "example":g.openExample()
+        case "tactics":g.openTactics()
+        case "compare":g.comparePro(i)
+        case "study":g.openStudy()
+        case "studyRest":
+            g.reviewAnimation=nil
+            g.showRest.toggle()
+            g.refresh(false)
+        case "studyRoll":g.rollStudy()
+        case "studyPace":g.testPace(i)
+        case "studyBack":g.closeStudy()
+        case "studyJump":g.selectStudy(min(i,g.studyCount-1))
+        case "studyPrev":g.selectStudy(g.studyIndex-1)
+        case "studyNext":g.selectStudy(g.studyIndex+1)
+        case "studyView":
+            if let v=StudyView(rawValue:i),g.study?.stroke(v) != nil {
+                g.resetStudyView()
+                g.studyView=v
+                g.refresh(false)
+            }
+        case "stepStudy":
+            g.settings.studyPauses = g.settings.studyPauses != true
+            g.journal.save()
+            g.refresh(false)
         case "back":
             if g.page == .help || g.page == .settings {g.journal.save();g.switchPage(g.backTo)}
             else if g.page == .standings {g.switchPage(.ranking)}
@@ -78,6 +102,20 @@ extension Overlay {
             g.settings.soundLevel=g.settings.soundLevel==0 ? 0.55:0
             g.audio.volume=g.settings.soundLevel
             if g.settings.soundLevel==0 {g.referee.stop()}
+        case "localName":
+            guard g.page == .settings,let window else {return}
+            let alert=NSAlert()
+            alert.messageText="本地球手姓名"
+            alert.informativeText="记分牌和英语裁判将使用这个名字。最多 18 个字符，留空恢复默认称呼。"
+            let name=NSTextField(frame:rect(0,0,300,27))
+            name.stringValue=g.referee.homeName ?? ""
+            alert.accessoryView=name
+            alert.addButton(withTitle:"保存")
+            alert.addButton(withTitle:"取消")
+            alert.window.initialFirstResponder=name
+            alert.beginSheetModal(for:window) { [weak g] reply in
+                if reply == .alertFirstButtonReturn { g?.setPlayerName(name.stringValue,persist:true) }
+            }
         case "pause":g.pause()
         case "unpause":g.switchPage(.table);g.updateAim()
         case "surrender":g.switchPage(.warning)
@@ -333,6 +371,7 @@ extension Overlay {
             if game.pull != nil && game.motion == .ready {resetInput()}
             else {game.pause()}
         case .paused:activate("unpause")
+        case .study:activate("studyBack")
         case .warning:activate("cancel")
         case .decision:activate("home")
         case .frameEnd:activate("home")
@@ -356,6 +395,17 @@ extension Overlay {
     func press(_ k:UInt16,fine:Bool=false,number:Int?=nil) {
         if k==53 {esc();return}
         let g=game
+        if k==17 {
+            if g.page == .study {g.closeStudy()} else {g.openStudy()}
+            return
+        }
+        if g.page == .study {
+            if k==9 {g.rollStudy();return}
+            if k==123 || k==124 {keyboard="";g.selectStudy(g.studyIndex+(k==123 ? -1:1));return}
+            if k==49 {g.closeStudy();return}
+            if let n=number,(1...StudyView.allCases.count).contains(n) {activate("studyView.\(n-1)");return}
+            if keyboard.isEmpty && (k==36 || k==76) {g.closeStudy();return}
+        }
         if g.page != .table {
             if g.page == .bracket && (k==123 || k==124) {
                 keyboard="";activate("drawRound.\(clamp(g.drawRound+(k==124 ? 1:-1),0,4))");return

@@ -179,6 +179,71 @@ import Foundation
         check(forced.penalty>=4 && !forced.miss,"no automatic miss when surrounded")
         print("Escapes · first cushion guide · physical contact · replacement · saved retries · both player reports")
     }
+    // A colour hides one edge and the rail cuts off the other. A straight
+    // hit is still possible in between. Mirror both real self-play layouts.
+    static func railWindows() {
+        let cases = [
+            (V(0.028641,-0.060626), V(0.857519,1.686957), V(0.001489,0.003601), 0.455, V(0.0025,0)),
+            (V(-0.860689,0.726614), V(0.428198,1.735385), V(0.072891,1.430743), 0.8785, V(0,0.010))
+        ]
+        for (cue,red,blue,yaw,shift) in cases {
+            for sign in [1.0,-1.0] {
+                let shot = Shot(yaw:yaw + (sign < 0 ? .pi : 0), power:0.42)
+                var f = setup([0:sign * cue, 1:sign * red, 19:sign * blue])
+                check(f.isSnookered() && !f.hasDirectContact(fullOnly:true) && !f.fullyBlocked,
+                      "rail leaves a thin but legal direct cut")
+                var sim = Physics(balls:f.balls, shot:shot)
+                sim.finish()
+                check(sim.report.railsBeforeContact == 0 && sim.report.first == [1] &&
+                      f.apply(sim.report, balls:sim.balls, direction:shot.direction).penalty == 0,
+                      "direct route verified by physical stroke")
+                var closed = setup([0:sign * cue, 1:sign * red, 19:sign * (blue + shift)])
+                check(closed.fullyBlocked && shoot(&closed, shot).penalty == 5,
+                      "moving the blue closes the gap")
+            }
+        }
+    }
+    static func corridors() {
+        var f = setup([0:V(0,-0.45), 1:V(0,1.05), 19:V(0,0.3)])
+        let routes = CushionSearch(balls:f.balls,target:1).routes()
+        guard let route = routes.first(where: { $0.rails == 1 && $0.farMargin > $0.margin }) else {
+            fatalError("Missing off-centre one-rail option")
+        }
+        let sigma = route.dispersion(read:0.012, cue:0.001)
+        let estimate = route.contactEstimate(sigma:sigma)
+        let z = sigma * sqrt(2)
+        check(estimate > erf(route.margin / z) && estimate < erf(route.farMargin / z),
+              "both sides of the available angle matter")
+        // Same line to the same red. A colour behind the cue obstructs
+        // the bridge without moving the contact window on the other side.
+        f.balls[16] = Ball(16, f.balls[0].p - route.shot.direction * 0.14)
+        guard let impeded = CushionSearch(balls:f.balls,target:1).routes().first(where: {
+            $0.shot == route.shot && $0.target == route.target
+        }) else { fatalError("Bridge ball should leave the route available") }
+        let wide = impeded.dispersion(read:0.012, cue:0.001)
+        check(impeded.bridge > route.bridge && wide > sigma &&
+              impeded.contactEstimate(sigma:wide) < estimate, "obstructed bridge")
+    }
+
+    static func restoredSample(_ base:Frame, _ n:Int, first:Int) {
+        var f = base
+        let straight = Shot(yaw:(f.balls[1].p - f.balls[0].p).yaw, power:0.45)
+        for _ in 0..<2 {
+            let prior = f
+            check(shoot(&f, straight).miss && f.requestReplay(from:prior, restore:true),
+                  "blue hit first and referee restored the balls")
+        }
+        check(f.retries == 2 && f.balls == base.balls, "same table after two retakes")
+        var ok = 0
+        for i in 0..<n {
+            var trial = f
+            let plan = Opponent.plan(frame:f, skill:0.92, style:.balanced, seed:1234147 &+ UInt64(i))
+            if shoot(&trial, plan.shot).penalty == 0 { ok += 1 }
+        }
+        print("long · two retakes · skill 0.92 · \(ok)/\(n) versus first \(first)/\(n)")
+        if n >= 150 { check(ok > first && ok < n, "retakes help but do not guarantee contact") }
+    }
+
     static func sample(_ n:Int) {
         var clean:[String:[Int]]=[:]
         for (tag,base) in examples() {
@@ -205,6 +270,7 @@ import Foundation
             }
             clean[tag]=totals
             print(tag,"· skill 0.20 / 0.58 / 0.92 ·",results.joined(separator:" | "))
+            if tag == "long" { restoredSample(base, n, first:totals[2]) }
             fflush(stdout)
         }
         if n>=150 {
@@ -213,6 +279,9 @@ import Foundation
                 check(hits[2]>hits[0] && hits[1]>0,"skill differentials \(name)")
             }
             check(clean["short"]![0]>clean["long"]![0]+n/5,"length matters")
+            check(clean["short"]![2] > clean["long"]![2] + n/10 && clean["long"]![2] > n/2,
+                  "elite players can miss a long isolated red despite a clear rebound")
+            check(clean["pack"]![2] > clean["long"]![2], "wide pack route is a useful alternative")
             check(clean["edge"]![1]>clean["mid"]![1],"edges reachable")
             check(clean["tight"]![2]>n/4 && clean["tight"]![2]<clean["mid"]![2]-n/8,"difficult, feasible multi-rail")
         }
@@ -221,6 +290,8 @@ import Foundation
         setbuf(stdout,nil)
         chase()
         try returns()
+        railWindows()
+        corridors()
         sample(max(1,Int(CommandLine.arguments.dropFirst().first ?? "16") ?? 16))
     }
 }

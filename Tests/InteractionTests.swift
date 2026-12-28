@@ -301,6 +301,50 @@ import AppKit
         check(g.selectedPro==20,"keyboard next column")
         try button("pickPro.22");try paint(1000,625)
         try button("proGroup.0");try button("pickPro.12")
+        try button("tactics");try paint(1000,625)
+        check(g.tactics && g.active==nil && g.studyCount==5 && g.study?.played==nil,"open five decision boards")
+        try button("compare.2")
+        let long=g.study!.planned
+        try button("compare.7")
+        check(g.study?.planned.before==long.before && g.study?.planned.plan.tactic == .safety &&
+              long.plan.pocket != nil && g.study?.planned.after.isSnookered()==true,
+              "same red, attack versus deliberate cover")
+        key(124);try button("compare.5")
+        check(g.studyIndex==1 && g.study?.planned.plan.tactic == .bank,"a real double")
+        try button("compare.12")
+        check(g.study?.planned.plan.tactic == .middle,"middle pocket from the same break-off")
+        try button("studyBack")
+        check(g.page == .players && g.selectedPro==12 && !g.tactics && g.compareID==nil,"leave without changing opponent")
+        try button("example")
+        let exampleTimeout=Date().addingTimeInterval(12)
+        while g.preparingExample && Date()<exampleTimeout {RunLoop.main.run(until:Date().addingTimeInterval(0.004))}
+        check(g.page == .study && MaximumLesson.isMaximum(g.example ?? []) && g.studyCount==36,
+              "standalone maximum reconstructed without a saved match")
+        try paint(1000,625);try button("studyView.3")
+        let recorded=g.study!.played!.plan.shot
+        o.press(65535,number:5)
+        check(g.studyView == .ordinary && g.diagram?.plan.ball==g.study?.note.intended.ball &&
+              g.diagram?.plan.pocket==g.study?.note.intended.pocket &&
+              g.diagram?.plan.shot.yaw==g.study?.note.intended.shot.yaw,"same-line ordinary pace comparison")
+        try paint(1000,625);try button("studyView.3")
+        try button("studyPace.-1")
+        check(g.paceDelta == -1 && abs(g.diagram!.plan.shot.speed-0.95*recorded.speed)<0.0001 &&
+              g.study?.played?.plan.shot==recorded,"reduced pace isolated from recording")
+        try button("studyRoll")
+        for _ in 0..<750 {g.tick(1/60)}
+        check(g.showRest && g.reviewAnimation==nil && g.studyIndex==0,"playback reaches rest")
+        try button("studyRest");try button("studyPace.1");key(9)
+        check(g.reviewAnimation != nil && g.diagram!.plan.shot.speed>recorded.speed,"faster stroke playback")
+        try button("studyJump.30")
+        check(g.studyIndex==30 && g.study?.planned.before.run==120 && g.paceDelta==0 &&
+              g.reviewAnimation==nil && !g.showRest,"jump to clearance resets experiments")
+        for _ in 0..<5 {key(124)}
+        try button("studyView.3")
+        check(g.studyIndex==35 && g.diagram?.after.scores==[0,147] && g.diagram?.after.winner==1,
+              "last black scored, match and lesson stay separate")
+        key(53)
+        check(g.page == .players && g.active==nil && g.example==nil && g.season.exhibition==nil,
+              "leave example without a saved exhibition")
         try button("challenge");try paint()
         check(g.active?.mode == .exhibition && g.active?.rival.proID==12,"Rocket exhibition")
         key(53);try button("home");try button("players")
@@ -392,6 +436,56 @@ import AppKit
         reload()
         check(g.aiming==selected && g.shot==savedShot,"preserve chosen ball and manual direction")
         key(48,true);check(g.aiming==g.aimOrder[0].id,"return to best choice after resume")
+        // A coach view pauses a real named opponent. It must not commit,
+        // re-roll, change the aiming draft, or leak the actual delivery.
+        let teaching=Match(.exhibition,Rival(Pro.byID(16)!),0,seed:0x147)
+        teaching.frame=Drill.lineup.layout(seed:0x147)
+        g.season.exhibition=teaching
+        g.begin(teaching)
+        g.setPlayerName("  Alex  Lee   ")
+        let draft=g.shot
+        try paint(1000,625)
+        try button("study")
+        check(g.page == .study && g.studyCount==0 && g.study==nil,"introduction before first opponent shot")
+        try button("stepStudy")
+        key(17)
+        check(g.ready && draft==g.shot && g.settings.studyPauses==true,"return from lesson to untouched draft")
+        teaching.frame.turn=1
+        teaching.draft=nil
+        g.turn();untilReady()
+        check(g.page == .study && g.cpu && teaching.shotSerial==0 && g.study?.played==nil,"pre-shot pause")
+        check(g.study?.planned.plan.pocket != nil && g.study?.next != nil,"red links to playable colour")
+        let first=g.plan, planned=g.study!.note
+        try button("compare.7")
+        check(g.compareID==7 && g.plan==first && g.insight==planned && g.study?.played==nil,
+              "another player may only propose an independent plan")
+        try button("compare.16")
+        check(g.compareID==nil && g.study?.note==planned && g.plan==first,"original plan restored")
+        try paint(1000,625)
+        try button("studyView.1")
+        check(g.studyView == .next && g.study?.next?.ruling.points ?? 0 > 0,"legal continuation")
+        if g.study?.alternative != nil {try button("studyView.2");try paint()}
+        for _ in 0..<90 {g.tick(1/60)}
+        check(g.plan==first && teaching.shotSerial==0 && teaching.pending==nil,"frozen lesson doesn't deliver")
+        key(49)
+        check(g.page == .table && g.motion == .opponent,"resume without skipping")
+        untilReady()
+        check(teaching.shotSerial==1 && teaching.studies?.count==1 && teaching.studies?.first?.stroke.insight==planned,
+              "preserve the intended and delivered shot")
+        if g.page != .study {key(17)}
+        if g.studyIndex>0 {key(123)}
+        try button("studyView.3");try paint(1000,625)
+        check(g.study?.played?.ruling==teaching.studies?.first?.ruling &&
+              g.study?.played?.plan.shot==first?.shot,"independent stroke review")
+        let frozen=teaching.frame
+        try button("stepStudy")
+        key(53)
+        check(g.page == .table && teaching.frame==frozen && g.settings.studyPauses==false,"review never re-scores")
+        reload()
+        check(g.season.validate() && g.active?.studies?.first?.stroke.insight==planned &&
+              g.active?.frame==frozen,"reload lesson with no new score")
+        key(53);try button("study");try paint(1000,625);key(53)
+        check(g.page == .paused,"return to pause")
         print("Input · \(checks) checks · 6-colour break 27 · \(m.shotSerial) strokes · \(m.frame.scores) · 945 points · CPU attacks \(a.attack), safety \(a.hidden), seeking cover \(a.cover).")
     }
 }

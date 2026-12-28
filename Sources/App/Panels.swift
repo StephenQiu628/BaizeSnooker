@@ -2,7 +2,9 @@ import AppKit
 
 extension Overlay {
     func preferences() {
-        heading("比赛设置",trailing:"设置自动保存在本机")
+        heading("比赛设置")
+        label("仅保存在本机",w-leading-262,head+32,14,Ink.muted,.medium,.right)
+        button("localName",rect(w-leading-244,head+11,244,42),game.referee.homeName ?? "设置球手姓名","pencil",.small,size:15)
         let op=game.settings
         let x=leading, xx=x+521.0, ww=span-521
         let specs:[(String,String,String,[String],Int)]=[
@@ -90,7 +92,7 @@ extension Overlay {
         case .paused:
             panel(548)
             label("暂停",cx,cy-217,32,Ink.paper,.serif,.center)
-            label(m.label + (m.isPractice ? "":"   ·   你 \(f.scores[0]) – \(f.scores[1]) \(m.rival.name)"),cx,cy-167,16,Ink.muted,.medium,.center)
+            label(m.label + (m.isPractice ? "":"   ·   \(game.playerName) \(f.scores[0]) – \(f.scores[1]) \(m.rival.name)"),cx,cy-167,16,Ink.muted,.medium,.center,width:498)
             let x=cx-200
             button("unpause",rect(x,cy-120,400,52),"继续对局","play.fill",.primary,size:18)
             button("settings",rect(x,cy-52,192,49),"比赛设置","gearshape")
@@ -102,7 +104,10 @@ extension Overlay {
                 button("replay",rect(x,cy+10,192,49),"上一杆回放","play.rectangle",.secondary,enabled:game.canReplay)
                 button("surrender",rect(cx+8,cy+10,192,49),"认输本局","flag",.destructive)
             }
-            button("home",rect(x,cy+82,400,51),"保存并返回主菜单","house")
+            if game.canStudy {
+                button("study",rect(x,cy+82,192,51),"大师思路  T","book")
+                button("home",rect(cx+8,cy+82,192,51),"保存并退出","house")
+            } else {button("home",rect(x,cy+82,400,51),"保存并返回主菜单","house")}
             if m.isPractice {label("各模式分别存档。",cx,cy+189,15,Ink.muted,.regular,.center)}
             else if m.mode == .world && game.season.draw != nil {
                 button("report",rect(x,cy+163,192,46),"对手表现","chart.bar.xaxis",.link)
@@ -150,7 +155,7 @@ extension Overlay {
             if champ {icon("trophy.fill",V(cx-114,cy-218),32,Ink.gold)}
             label(title,cx,cy-221,36,win ? Ink.gold:Ink.paper,.serif,.center)
             label(m.label+"  ·  "+Tour.format(m.bestOf),cx,cy-173,16,Ink.muted,.medium,.center)
-            label("你",cx-173,cy-104,19,Ink.paper,.semibold,.center)
+            label(game.playerName,cx-173,cy-104,19,Ink.paper,.semibold,.center,width:141)
             if let id=m.rival.proID,let p=Pro.byID(id) {
                 headshot(id,V(cx+131,cy-104),40)
                 label(p.short,cx+161,cy-104,18,Ink.paper,.semibold,width:101)
@@ -181,8 +186,14 @@ extension Overlay {
             } else if m.mode == .exhibition {
                 button("otherPro",rect(cx+9,cy+156,230,51),"返回球员库","person.2.fill")
             } else {button("home",rect(cx+9,cy+156,230,51),"返回主菜单","house")}
-            button("report",rect(cx-236,cy+218,223,40),"对手表现","chart.bar.xaxis",.link,size:14)
-            button("replay",rect(cx+9,cy+218,230,40),"上一杆回放  V","play.rectangle",.link,size:14,enabled:game.canReplay)
+            if game.canStudy {
+                button("report",rect(cx-242,cy+218,152,40),"对手表现","chart.bar.xaxis",.link,size:14)
+                button("study",rect(cx-80,cy+218,160,40),"大师思路  T","book",.link,size:14)
+                button("replay",rect(cx+84,cy+218,160,40),"上一杆回放  V","play.rectangle",.link,size:14,enabled:game.canReplay)
+            } else {
+                button("report",rect(cx-236,cy+218,223,40),"对手表现","chart.bar.xaxis",.link,size:14)
+                button("replay",rect(cx+9,cy+218,230,40),"上一杆回放  V","play.rectangle",.link,size:14,enabled:game.canReplay)
+            }
         default:break
         }
     }

@@ -17,7 +17,7 @@ struct Pro: Identifiable, Equatable {
     let style: Style
     let skill: Double
     let volatility: Double
-    let profile: PlayerProfile
+    private(set) var profile: PlayerProfile
 
     var seed: Int? { (1...16).contains(id) ? id : nil }
 
@@ -219,5 +219,11 @@ struct Pro: Identifiable, Equatable {
             style: .balanced, skill: 0.797, volatility: 0.062,
             profile: .init(aggression: 0.40, long: 0.48, middle: 0.08, doubles: 0.65,
                            position: 0.38, pace: 0.70, cover: 0.12, black: 0.45))
-    ]
+    ].map { (player: Pro) in
+        var pro = player
+        let record = TourStats.lookup(player.id)
+        pro.profile.scoring = record.scoring
+        pro.profile.maximums = record.maximums
+        return pro
+    }
 }

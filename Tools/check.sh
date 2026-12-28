@@ -32,4 +32,14 @@ swiftc $flags $core Sources/Game/*.swift Tests/TargetChoiceTests.swift -o "$t/se
 "$t/selection" "$layouts"
 swiftc $flags $core Sources/Game/*.swift Tests/EscapeTests.swift -o "$t/escapes"
 "$t/escapes" "$escapes"
+swiftc $flags $core Sources/Game/*.swift Tests/PositionTests.swift -o "$t/position"
+swiftc $flags $core Sources/Game/*.swift Tests/BreakBuildingTests.swift -o "$t/breaks"
+if [[ "${1:-quick}" == full ]]; then
+    "$t/position" 16
+    BAIZE_SEED=20260418 "$t/breaks" first 734
+    "$t/breaks" 64 2 7 12 16
+else
+    "$t/position" 2
+    "$t/breaks" 4
+fi
 zsh Tools/input-test.sh

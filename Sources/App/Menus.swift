@@ -138,7 +138,7 @@ extension Overlay {
         if you {card(box,Ink.gold.a(0.13),6)}
         if id==15 {stroke(box.minX,box.maxY-0.5,box.width,0,Ink.gold.a(0.42))}
         label("\(id+1)",box.minX+29,box.midY,small ? 14:16,you ? color:Ink.dim,.number,.center)
-        label(opponent?.name ?? "你",box.minX+66,box.midY,small ? 15:17,color,.medium)
+        label(opponent?.name ?? game.playerName,box.minX+66,box.midY,small ? 15:17,color,.medium,width:box.width*0.53-76)
         label(opponent?.style.title ?? "本地球手",box.minX+box.width*0.53,box.midY,small ? 13:14,you ? color:Ink.dim)
         label("\(opponent?.rating ?? career.rating)",box.maxX-19,box.midY,small ? 15:17,color,.number,.right)
     }
@@ -233,7 +233,7 @@ extension Overlay {
         let players=[summary.humanEscapes ?? EscapeRecord(),summary.rivalEscapes ?? EscapeRecord()]
         for (i,record) in players.enumerated() {
             let row=y+426+Double(i)*39
-            label(i==0 ? "你":rival,x,row,16,Ink.paper,.medium,width:218)
+            label(i==0 ? game.playerName:rival,x,row,16,Ink.paper,.medium,width:218)
             for (j,item) in [record.first,record.contained,record.repeatShot].enumerated() {
                 let value=item.attempts==0 ? "—":"\(item.made) / \(item.attempts)    "+fraction(item.made,item.attempts)
                 label(value,columns[j],row,16,item.attempts==0 ? Ink.dim:Ink.paper,.number,.right)

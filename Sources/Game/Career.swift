@@ -126,6 +126,7 @@ struct Options:Codable {
     var crowd:Bool?
     var crowdEnabled:Bool {crowd ?? true}
     var speedAI=1.75
+    var studyPauses:Bool?
     var sensitivity=1.0
     var markedWhite=true
     var elevation=0.293
@@ -222,6 +223,7 @@ struct Stroke:Codable {
     var freeBall:Int?
     var tactic:Tactic? = nil
     var choice:ShotChoice? = nil
+    var insight:MasterPlan? = nil
 }
 struct History:Codable {
     var frame:Frame
@@ -258,6 +260,10 @@ final class Match:Codable {
     var report:MatchReport?
     var frame:Frame
     var memo:History?
+    // Per-frame, and only for named opponents. An old save starts its
+    // notebook at the next CPU stroke; it never invents a previous intent.
+    static let studyLimit=80
+    var studies:[History]?
     var pending:Stroke?
     var draft:Shot?
     var draftColor:Int?
@@ -294,6 +300,7 @@ final class Match:Codable {
     }
     func resetTable() {
         frameCounted=false;draftColor=nil;draftFree=nil;draftTarget=nil;requestedByCPU=nil
+        studies=nil
         memo=nil;pending=nil;draft=nil;lastGrade=nil;drillShots=0;offeredReplay=false
         if let roundSkill,let id=rival.proID,let pro=Pro.byID(id) {
             frameStartSerial=shotSerial
@@ -353,6 +360,11 @@ final class Match:Codable {
                 ruling.message=ruling.message.replacingOccurrences(of:" · 自由球",with:"")
                 ruling.message += " · 对手让你从现位继续打"
             }
+        }
+        if before.turn==1,rival.proID != nil,stroke.insight != nil {
+            if studies==nil {studies=[]}
+            studies?.append(history)
+            if (studies?.count ?? 0) > Self.studyLimit {studies?.removeFirst()}
         }
         memo=history;memo?.ruling=ruling
         shotSerial+=1

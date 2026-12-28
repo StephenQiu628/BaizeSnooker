@@ -200,6 +200,7 @@ final class Overlay:NSView {
         case .settings:preferences()
         case .help:instructions()
         case .table:matchHUD()
+        case .study:studyPanel()
         case .paused,.warning,.decision,.frameEnd,.drillEnd:intermission()
         }
         if let error=game.journal.error {
