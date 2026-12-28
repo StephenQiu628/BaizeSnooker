@@ -4,10 +4,11 @@ using namespace metal;
 // Positions, light panels, caustic footprints and rail profiles all share world metres.
 constant float pi = 3.14159265359f;
 struct Uniforms {
-    float4 eye, fwd, right, up, lens, size;
+    float4 eye, fwd, right, up, lens, size, finish;
     float4 tip, shaft, east, north;
+    float4 flex[49];
     float4 pockets[6];
-    float4 balls[22];
+    float4 balls[23];
     float4 spinX, spinY, spinZ;
 };
 struct MeshIn { float4 p, n, uv; };
@@ -43,6 +44,7 @@ float3 ballColor(int i) {
     if (i==19) return float3(.035,.322,.906);
     if (i==20) return float3(1.0,.452,.63);
     if (i==21) return float3(.024,.033,.060);
+    if (i==22) return float3(1.,.66,.10);
     return float3(.838,.012,.038);
 }
 float3 lamp(float3 light,float3 p) {return normalize(light - p);}
@@ -75,6 +77,14 @@ vertex Full flatVS(uint i [[vertex_id]]) {
     return {float4(a*2.0-1.0,.999999,1),float2(a.x,1.0-a.y)};
 }
 
+// Station spacing matches CueFlex.length / CueFlex.intervals in Swift.
+constant float cueStep = 1.444f/48.0f;
+float3 cueOffset(float z,constant Uniforms &c) {
+    float t=clamp(z/cueStep,0.f,48.f);
+    int i=min(int(t),47);
+    return mix(c.flex[i].xyz,c.flex[i+1].xyz,t-float(i));
+}
+
 vertex Out meshVS(const device MeshIn *verts [[buffer(0)]],constant Uniforms &c [[buffer(1)]],
                   uint i [[vertex_id]], uint inst [[instance_id]]) {
     MeshIn v = verts[i];
@@ -85,6 +95,16 @@ vertex Out meshVS(const device MeshIn *verts [[buffer(0)]],constant Uniforms &c 
         if (c.balls[inst].w < .5) q = c.eye.xyz-c.fwd.xyz;
     } else if (m>8) {
         float3x3 basis = float3x3(c.east.xyz,c.north.xyz,c.shaft.xyz);
+        if(c.flex[0].w>0.) {
+            // Tilt each cross-section and the surface normals with its
+            // local tangent so that the lacquer highlights move with it.
+            float lo=max(0.f,q.z-cueStep), hi=min(1.444f,q.z+cueStep);
+            float2 slope=(cueOffset(hi,c).xy-cueOffset(lo,c).xy)/(hi-lo);
+            float3 offset=cueOffset(q.z,c);
+            offset.z-=dot(q.xy,slope);
+            q+=offset;
+            n=normalize(float3(n.xy+n.z*slope,n.z-dot(n.xy,slope)));
+        }
         q = c.tip.xyz + basis*q;
         n = basis*n;
     }
@@ -162,7 +182,7 @@ float3 baize(float3 wp,float2 screen,constant Uniforms &c) {
     float field = noise(p*4.)*.021+noise(p*float2(87,29))*.014;
     float3 colour = mix(float3(.023,.486,.257),float3(.034,.523,.267),c.lens.w*.74) * (light+field + 0.034*noise(p*float2(23,10)));
     float ballShadow = 1.0;
-    for (int i=0;i<22;i++) {
+    for (int i=0;i<23;i++) {
         float4 ball=c.balls[i];
         float2 diff = p-ball.xy;
         float r2=dot(diff,diff);
@@ -186,9 +206,20 @@ float3 baize(float3 wp,float2 screen,constant Uniforms &c) {
     colour += fibre*float3(.73,1.0,.72);
     if (c.tip.w > 0.0) {
         float u = clamp(dot(p-c.tip.xy,c.shaft.xy)/max(.01,sq2(c.shaft.xy)),0.,1.44);
-        float h = c.tip.z+u*c.shaft.z;
-        float s = length(p-c.tip.xy-u*c.shaft.xy);
-        ballShadow *= 1.-.34*exp(-sq(s/(.006+h*.38)))*exp(-h*8.0);
+        float3 point=c.tip.xyz+u*c.shaft.xyz;
+        if(c.flex[0].w>0. && sq2(p-point.xy)<.050) {
+            float3 d=cueOffset(u,c);
+            point+=c.east.xyz*d.x+c.north.xyz*d.y+c.shaft.xyz*d.z;
+        }
+        float h=point.z;
+        // The shaft casts a widening penumbra from the two overhead banks.
+        // A small offset separates the butt from its shadow in the cue room.
+        float2 delta=p-point.xy;
+        float s=length(delta);
+        float softness=.006+h*.38;
+        float a=length(delta-float2(.18,-.10)*h);
+        float shadow=.25*exp(-sq(s/softness))+.17*exp(-sq(a/softness));
+        ballShadow *= 1.-shadow*exp(-h*7.0);
     }
     return colour * occlude * max(.082,ballShadow);
 }
@@ -224,7 +255,7 @@ float3 phenolic(int id, float3 wp, float3 n, float3 eyeDir,
     float nearby = .9;
     int reflected = -1;
     float side = .0;
-    for (int i=0;i<22;i++) {
+    for (int i=0;i<23;i++) {
         if(i==id || u.balls[i].w<.5) continue;
         float3 b = u.balls[i].xyz-wp;
         float b2 = dot(b,b);
@@ -248,6 +279,13 @@ float3 phenolic(int id, float3 wp, float3 n, float3 eyeDir,
     body = body*ao*(1.-.21*fr)+reflectedColor+float3(.083,.113,.138)*fr;
     float bloom = exp(-sq((r.z-.87)*7))*smoothstep(.5,1.,r.z);
     body += float3(.051,.059,.066)*bloom;
+    if(id==22) {
+        // Warm metallic reflections and a dark belt distinguish gold from yellow.
+        float3 gilt=float3(1.,.72,.26);
+        float belt=.50+.36*smoothstep(-.23,.16,r.z)+.27*band;
+        body=body*(.50*belt)+gilt*(.28+.18*sun)*belt*ao;
+        body+=env*gilt*.56+sunPanels*gilt*.51;
+    }
     return body+sunPanels*.86;
 }
 float3 trim(int m,float3 p,float3 n,float3 v,float2 uv,float aux,float2 screen) {
@@ -268,7 +306,7 @@ float3 trim(int m,float3 p,float3 n,float3 v,float2 uv,float aux,float2 screen) 
         wood *= 1.-rail*.18;
         return wood*l+.32*lamps+.098*f+float3(.032,.04,.05)*facing;
     }
-    if(m==4 || m==10) {
+    if(m==4) {
         float shine = pow(abs(r.z),5.)*.71+pow(saturate(r.x),12.)*.5;
         return float3(.816,.555,.20)*(.57+.25*l+shine)+lamps*.69;
     }
@@ -283,18 +321,145 @@ float3 trim(int m,float3 p,float3 n,float3 v,float2 uv,float aux,float2 screen) 
         float net=saturate(1.-min(abs(sin(uv.x*12.+uv.y*198.)),abs(sin(uv.x*12.-uv.y*198.)))*3.);
         return float3(.015,.019,.026)+float3(.21,.175,.105)*net*smoothstep(-.068,-.011,p.z)*(1.-smoothstep(-.017,-.003,p.z));
     }
-    if(m==9) {
-        float angle=uv.x;
-        float a=noise(float2(10.*angle,uv.y*4.));
-        float grain=sin(266.*angle+3.*a);
-        float figure=noise(float2(angle*104.+a,uv.y*1.4));
-        float3 ash=mix(float3(.664,.458,.231),float3(.992,.87,.589),figure*.27+a*.39+.06*grain);
-        float3 lacquer = float3(.082,.040,.021);
-        float splice = smoothstep(.77,.775,uv.y+.116*cos(angle*4.));
-        return mix(ash,lacquer,splice)*(.42+.56*facing)+.14*lamps+.028*f;
-    }
-    if(m==11) return mix(float3(.06,.04,.031),float3(.092,.315,.42),1.-smoothstep(.0009,.0015,uv.y))*l;
     return float3(.048,.025,.012)+.3*lamps;
+}
+float3 cueColour(float rgb) {
+    uint bits=uint(rgb);
+    return float3(float((bits>>16)&255u),float((bits>>8)&255u),float(bits&255u))*(1.0/255.0);
+}
+
+#ifdef BAIZE_ATELIER
+// Each row stores the shaft centre and half-height at both ends of the
+// generated atlas. The circumferential projection keeps the motif facing
+// up, maps continuously through the UV seam, and mirrors on the underside.
+constant float4 cueRows[7]={
+    float4(112,108.5,32,51),float4(256,253.5,31,51),
+    float4(399,396.5,31,50),float4(542,540.5,31,50),
+    float4(678,677,31,49),float4(812,808.5,30,48),float4(946,942,29,48)
+};
+// A small matching inlay forward of the bridge lets the player recognise
+// the cue in the first-person view, where the butt sits behind the eye.
+constant float2 cueCrests[7]={
+    float2(0),float2(802,1340),float2(930,1382),float2(766,1170),
+    float2(1040,1414),float2(915,1354),float2(530,1005)
+};
+float3 atelierCoat(texture2d<float> atlas,int id,float z,float angle,
+                   float3 fallback,float3 brass) {
+    float4 row=cueRows[id];
+    // The 100-pixel butt diameter depicts 30 mm. Compress the long
+    // plain ash run, then map the inlay at the scale of the actual handle.
+    float badge=(z-.149)/.068;
+    float x=9.+184.*saturate((z-.014)/.969)+1299.*saturate((z-.983)/.429);
+    if(id>0 && badge>=0. && badge<=1.) {
+        x=mix(cueCrests[id].x,cueCrests[id].y,badge);
+    }
+    float t=x/1492.;
+    float centre=mix(row.x,row.y,t);
+    float radius=mix(row.z,row.w,t*(1.9-.9*t));
+    // Stay inside the opaque portion even with mip filtering near the
+    // curved edges. The PNG's transparent gutter never wraps onto the cue.
+    float y=centre-(radius-5.5)*sin(angle);
+    float2 uv=(float2(x,y)+.5)/float2(1536.,1024.);
+    float footprint=max(fwidth(x)*.42,fwidth(y)*.60);
+    float maxLod=2.9-1.5*smoothstep(.72,.98,abs(sin(angle)));
+    float lod=clamp(log2(max(1.f,footprint)),0.f,maxLod);
+    float4 paint=atlas.sample(venueSampler,uv,level(lod));
+    float3 base=mix(fallback,paint.rgb,smoothstep(.87,.95,paint.a));
+    float edge=min(abs(z-.149),abs(z-.217));
+    float aa=clamp(fwidth(z)*.55,.0004,.004);
+    if(id>0) {
+        base=mix(base,float3(.028,.019,.015),1.-smoothstep(.0035-aa,.0035+aa,edge));
+        base=mix(base,brass,1.-smoothstep(.00115-aa,.00115+aa,edge));
+    }
+    return base;
+}
+#endif
+
+fragment half4 cueShade(Out f [[stage_in]],constant Uniforms &c [[buffer(1)]]
+#ifdef BAIZE_ATELIER
+                        ,texture2d<float> atlas [[texture(3)]]
+#endif
+                        ) {
+    float3 n=normalize(f.n);
+    float3 v=c.lens.z>.5 ? -c.fwd.xyz : normalize(c.eye.xyz-f.world);
+    if(dot(n,v)<=0.) discard_fragment();
+    float depth=dot(f.world-c.eye.xyz,c.fwd.xyz);
+    float z=f.uv.y, angle=f.uv.x;
+    // A steep bridge can put the stick between eye and target. Leave just
+    // the chalked tip and a short translucent length when sighting through it.
+    float ghost=.32*(1.-smoothstep(.009,.051,z))+.065*(1.-smoothstep(.045,.19,z));
+    float alpha=c.tip.w*mix(ghost,1.f,c.shaft.w)*smoothstep(.06,.18,depth);
+    if(c.north.w>0.) {
+        // A high tip for follow may cross the line of sight even at a
+        // shallow shaft angle. Protect the actual projected white centre.
+        float offset=dot(f.world-c.eye.xyz,c.up.xyz)+depth*c.north.w;
+        alpha=min(alpha,c.tip.w*mix(1.f,ghost,smoothstep(-.005,.0005,offset)));
+    }
+    if(alpha < .003) discard_fragment();
+
+    float3 wood=cueColour(c.finish.x), butt=cueColour(c.finish.y);
+    float3 inlay=cueColour(c.finish.z), brass=cueColour(c.finish.w);
+    float3 r=reflect(-v,n);
+    float facing=saturate(dot(n,normalize(float3(-.3,-.2,1.0))));
+    float fresnel=pow(1.-saturate(dot(n,v)),3.);
+    float3 lamps=sheen(r,f.world);
+    float3 rgb;
+    bool ferrule=f.material==10;
+#ifdef BAIZE_ATELIER
+    ferrule=ferrule && z<.02;
+#endif
+    if(f.material==11) {
+        float chalk=1.-smoothstep(.0009,.0015,z);
+        rgb=mix(float3(.065,.041,.029),float3(.13,.48,.60),chalk)*(.54+.55*facing);
+    } else if(ferrule) {
+        float shine=pow(abs(r.z),5.)*.68+pow(saturate(r.x),12.)*.52;
+        rgb=brass*(.57+.29*facing+shine)+lamps*.69;
+    } else {
+        float a=noise(float2(10.*angle,z*4.));
+        float figure=noise(float2(angle*103.+a,z*1.6));
+        float hair=.032*sin(218.*angle+3.*a);
+        float grain=.81+.22*a+.21*figure+hair;
+        if(c.east.w==4.) {
+            // Cross-woven carbon rather than ash.
+            float weave=sin(36.*angle+z*2100.)*sin(36.*angle-z*2100.);
+            grain=1.+.14*weave*(1.-smoothstep(.0003,.0012,fwidth(z)));
+        }
+        float point=z+.116*cos(4.*angle);
+        float feather=clamp(fwidth(point)*.62,.001,.014);
+        float3 base=mix(wood,inlay,smoothstep(.756-feather,.756+feather,point));
+        base=mix(base,butt,smoothstep(.772-feather,.772+feather,point));
+        float width=clamp(fwidth(z),.0005,.008);
+        // Inlaid rings near the ferrule and the base of the four splices.
+        float ring=min(abs(z-.044),abs(z-.425));
+        ring=min(ring,min(abs(z-.441),abs(z-1.352)));
+        float stripe=1.-smoothstep(.004-width,.004+width,ring);
+        float jewel=abs(z-1.225)*19.+abs(sin(2.*angle)) * 2.7;
+        base=mix(base,inlay,max(stripe,1.-smoothstep(.77,1.,jewel)));
+        base=mix(base,brass,1.-smoothstep(.24,.42,jewel));
+#ifdef BAIZE_ATELIER
+        base=atelierCoat(atlas,clamp(int(c.east.w),0,6),z,angle,base,brass);
+        // Keep fine grain and live highlights, without re-baking hard
+        // shadows into the source artwork as the shaft rolls or bends.
+        grain=mix(1.f,grain,.18f);
+        base*=1.18-.12*facing;
+#endif
+        if(z>1.412) base=float3(.033,.035,.047);
+        rgb=base*grain*(.50+.52*facing)+.15*lamps+.034*fresnel;
+    }
+    return half4(half3(rgb),half(alpha));
+}
+
+// This pass depth-tests GREATER against the finished table. A thin cushion
+// or another ball behind the white must not hide the centre at minimum pitch.
+// Never reveal an object ball, and never draw the back side of the white.
+fragment half4 hiddenWhite(Out f [[stage_in]],constant Uniforms &c [[buffer(1)]],
+                           texture2d<float> arena [[texture(0)]]) {
+    float3 n=normalize(f.n);
+    float3 v=normalize(c.eye.xyz-f.world);
+    float front=dot(n,v);
+    if(front<=0.) discard_fragment();
+    float3 colour=phenolic(0,f.world,n,v,c,arena);
+    return half4(half3(colour),half(.49+.36*front));
 }
 fragment half4 shade(Out f [[stage_in]],constant Uniforms &c [[buffer(1)]],texture2d<float> arena [[texture(0)]]) {
     float3 n=normalize(f.n);

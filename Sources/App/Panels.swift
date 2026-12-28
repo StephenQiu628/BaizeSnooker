@@ -102,7 +102,7 @@ extension Overlay {
                 button("lessons",rect(cx+8,cy+10,192,49),"选择项目","list.bullet")
             } else {
                 button("replay",rect(x,cy+10,192,49),"上一杆回放","play.rectangle",.secondary,enabled:game.canReplay)
-                button("surrender",rect(cx+8,cy+10,192,49),"认输本局","flag",.destructive)
+                button("surrender",rect(cx+8,cy+10,192,49),m.canConcede ? "认输本局":"开球后可认输","flag",.destructive,enabled:m.canConcede)
             }
             if game.canStudy {
                 button("study",rect(x,cy+82,192,51),"大师思路  T","book")
@@ -113,21 +113,28 @@ extension Overlay {
                 button("report",rect(x,cy+163,192,46),"对手表现","chart.bar.xaxis",.link)
                 button("draw",rect(cx+8,cy+163,192,46),"世锦赛签表","list.bullet",.link)
             }
+            else if m.mode == .circuit {
+                button("report",rect(x,cy+163,192,46),"对手表现","chart.bar.xaxis",.link)
+                button("tour.view",rect(cx+8,cy+163,192,46),"赛季签表","list.bullet",.link)
+            }
             else {button("report",rect(cx-116,cy+163,232,46),"对手表现","chart.bar.xaxis",.link)}
         case .warning:
             panel(328)
             label("认输本局？",cx,cy-98,28,Ink.paper,.semibold,.center)
-            let sentence=m.mode == .exhibition ? "本次约战结束，不影响排名或世锦赛进度。":m.mode == .ranking ? "本场记为失利，积分按赛前显示的规则结算。":(m.frames[1]+1>m.bestOf/2 ? "本场结束，仍可从当前轮次重试。":"对方获得这一局，进入下一局。")
+            let lost=m.frames[1]+1>m.bestOf/2
+            let sentence=m.mode == .circuit ? (lost ? "对手将赢下这场比赛。本站随后结算，无法重赛。":"此局判负，系列赛继续。"):m.mode == .exhibition ? "本次约战结束，不影响排名或世锦赛进度。":m.mode == .ranking ? "本场记为失利，积分按赛前显示的规则结算。":(m.frames[1]+1>m.bestOf/2 ? "本场结束，仍可从当前轮次重试。":"对方获得这一局，进入下一局。")
             label(sentence,cx,cy-25,16,Ink.muted,.medium,.center,width:469)
             button("cancel",rect(cx-209,cy+49,195,52),"继续比赛",nil,.primary)
             button("concede",rect(cx+14,cy+49,195,52),"认输本局",nil,.destructive)
         case .decision:
             panel(340)
-            label("决胜黑球",cx,cy-108,30,Ink.paper,.serif,.center)
-            label("双方同分，你抽到了选择权。",cx,cy-34,17,Ink.muted,.medium,.center)
-            label("重新摆放黑球，白球从 D 区开始。",cx,cy+1,15,Ink.muted,.regular,.center)
-            button("black.0",rect(cx-210,cy+63,198,52),"我先打",nil,.primary)
-            button("black.1",rect(cx+12,cy+63,198,52),"对手先打")
+            let blue=m.frame.blueDecider
+            let id=blue ? "blue.":"black."
+            label(blue ? "蓝球决胜":"决胜黑球",cx,cy-108,30,Ink.paper,.serif,.center)
+            label(blue ? "双方同分，你赢得了比球，可以选择先手。":"双方同分，你抽到了选择权。",cx,cy-34,17,Ink.muted,.medium,.center)
+            label(blue ? "从 D 区直接打进蓝球，双方每轮各有一次机会。":"重新摆放黑球，白球从 D 区开始。",cx,cy+1,15,Ink.muted,.regular,.center)
+            button(id+"0",rect(cx-210,cy+63,198,52),"我先打",nil,.primary)
+            button(id+"1",rect(cx+12,cy+63,198,52),"对手先打")
         case .drillEnd:
             guard let grade=m.lastGrade,let d=m.drill else {return}
             panel(434,580)
@@ -150,9 +157,10 @@ extension Overlay {
         case .frameEnd:
             let win=f.winner==0
             let champ=win && m.mode == .world && m.done && m.stage==4
-            let title=champ ? "世界冠军":(win ? (m.done ? "比赛胜利":"拿下本局"):(m.done ? "比赛结束":"本局失利"))
+            let crown=m.mode == .circuit && m.done && win && game.season.circuit?.champion==0
+            let title=crown ? "本站冠军":champ ? "世界冠军":(win ? (m.done ? "比赛胜利":"拿下本局"):(m.done ? "比赛结束":"本局失利"))
             panel(567,618)
-            if champ {icon("trophy.fill",V(cx-114,cy-218),32,Ink.gold)}
+            if champ || crown {icon("trophy.fill",V(cx-114,cy-218),32,Ink.gold)}
             label(title,cx,cy-221,36,win ? Ink.gold:Ink.paper,.serif,.center)
             label(m.label+"  ·  "+Tour.format(m.bestOf),cx,cy-173,16,Ink.muted,.medium,.center)
             label(game.playerName,cx-173,cy-104,19,Ink.paper,.semibold,.center,width:141)
@@ -161,7 +169,8 @@ extension Overlay {
                 label(p.short,cx+161,cy-104,18,Ink.paper,.semibold,width:101)
             } else {label(m.rival.name,cx+173,cy-104,19,Ink.paper,.semibold,.center)}
             label("\(f.scores[0])  –  \(f.scores[1])",cx,cy-107,35,Ink.paper,.number,.center)
-            label("局分  \(m.frames[0])  –  \(m.frames[1])",cx,cy-64,15,Ink.muted,.number,.center)
+            let frameScore=f.blueDecider ? "蓝球决胜  \(f.bluePots[0])  –  \(f.bluePots[1])":"局分  \(m.frames[0])  –  \(m.frames[1])"
+            label(frameScore,cx,cy-64,15,Ink.muted,.number,.center)
             stroke(cx-241,cy-28,482,0)
             let rows=[("全场最高单杆",m.high),("得分杆数",m.stats.map{$0.scores}),("犯规次数",m.stats.map{$0.fouls})]
             for (i,row) in rows.enumerated(){
@@ -172,16 +181,30 @@ extension Overlay {
             }
             var detail="下一局由\(m.frameIndex%2==0 ? "你":"对方")开球"
             if m.done {
-                if m.mode == .ranking {detail="积分 \(signed(m.ratingDelta))    ·    \(career.rating) 分    ·    本地排名 #\(career.rank)"}
+                if m.mode == .circuit,let c=game.season.circuit {
+                    if let result=c.settlement {
+                        detail=result.place+"   ·   到账 "+sterling(result.prize)+"    ·    余额 "+sterling(c.wallet)
+                    } else if let next=c.playerMatch {
+                        detail="晋级"+c.event.roundName(next.stage)+"    ·    下一场对阵 "+next.opponent.name
+                    }
+                }
+                else if m.mode == .ranking {detail="积分 \(signed(m.ratingDelta))    ·    \(career.rating) 分    ·    本地排名 #\(career.rank)"}
                 else if m.mode == .exhibition {detail="名将约战  ·  不影响排名与世锦赛进度"}
                 else if champ {detail="第 \(career.titles) 次捧起冠军奖杯"}
                 else if win {detail="已晋级  ·  "+career.stageLabel}
                 else {detail="本轮进度已保留，可以再次挑战"}
             }
-            label(detail,cx,cy+116,16,Ink.gold,.semibold,.center)
-            let primary=m.mode == .exhibition ? "再战一局":m.done ? (m.mode == .ranking ? "下一站":champ ? "回到大师之路":win ? "查看下一轮":"重新挑战"):"下一局"
+            if let titles=m.unlocked,!titles.isEmpty {
+                label("解锁成就   ·   "+titles.joined(separator:"   /   "),cx,cy+94,14,Ink.green,.semibold,.center,width:502)
+            } else if m.mode == .circuit && (m.stats[0].maximums ?? 0)>0 {
+                label((m.stats[0].golds ?? 0)>0 ? "167  ·  金球满分":"147  ·  满分杆",cx,cy+94,13,Ink.green,.semibold,.center)
+            }
+            label(detail,cx,cy+119,16,Ink.gold,.semibold,.center,width:527)
+            let primary=m.mode == .circuit && m.done ? "返回赛季":m.mode == .exhibition ? "再战一局":m.done ? (m.mode == .ranking ? "下一站":champ ? "回到大师之路":win ? "查看下一轮":"重新挑战"):"下一局"
             button("nextRound",rect(cx-239,cy+156,230,51),primary,"arrow.right",.primary)
-            if m.mode == .world && game.season.draw != nil {
+            if m.mode == .circuit {
+                button("tour.view",rect(cx+9,cy+156,230,51),"查看签表","list.bullet")
+            } else if m.mode == .world && game.season.draw != nil {
                 button("draw",rect(cx+9,cy+156,230,51),"查看签表","list.bullet")
             } else if m.mode == .exhibition {
                 button("otherPro",rect(cx+9,cy+156,230,51),"返回球员库","person.2.fill")

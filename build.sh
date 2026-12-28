@@ -12,7 +12,7 @@ swiftc -swift-version 5 -warnings-as-errors -whole-module-optimization -O -targe
 cp Resources/Baize.icns "$contents/Resources/"
 plutil -lint Tools/Info.plist
 cp Tools/Info.plist "$contents/Info.plist"
-cp -R Resources/{Arena.png,Arena.metal,SFX,Players} "$contents/Resources"
+cp -R Resources/{Arena.png,Arena.metal,CueAtelier.png,SFX,Players} "$contents/Resources"
 codesign --force --sign - --timestamp=none "$temp/巅峰斯诺克.app"
 codesign --verify --strict "$temp/巅峰斯诺克.app"
 ditto "$temp/巅峰斯诺克.app" "$app"

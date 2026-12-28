@@ -245,6 +245,9 @@ struct MasterStudy {
         case .points: return "台面分值已经接近落后分差。优先拿够彩球分值，保留直接追平或反超的机会。"
         default: break
         }
+        if f.target == 8 {return "147 已完成。最后只剩 20 分金球，选最稳妥的袋口，避免白球跟袋。"}
+        if f.target == 7 && f.goldOn {return "这颗黑球能完成 147。还要把白球送向开球区，给金球留下进袋角度。"}
+        if f.blueDecider {return "加赛只比直接打进的蓝球。先在 D 区摆好白球，避开翻袋线路。"}
         if note.goal == .maximum {
             if f.target == 7 {return "红黑组合和前五颗彩球都已完成。打进最后的黑球就能拿到 147 分，无需再给下一杆留角度。"}
             if f.target >= 2 {

@@ -122,6 +122,7 @@ struct Physics {
         var b = 0
         var t = 1.0
         var normal = V.zero
+        var jawPocket = -1
     }
 
     // Return the first root for |p - t * d|² = radius². A rationalized
@@ -213,7 +214,8 @@ struct Physics {
             let towards = jaw.center - p
             let t = entry(towards,d,jaw.radius2,hit.t)
             if t <= hit.t {
-                hit = Contact(kind:.rail, a:i, b:jaw.index, t:t, normal:(d*t - towards).unit)
+                hit = Contact(kind:.rail, a:i, b:jaw.index, t:t,
+                              normal:(d*t - towards).unit, jawPocket:pocket)
             }
             planeContact(p,d,jaw.neck,jaw.index,i,&hit)
         }
@@ -368,6 +370,12 @@ struct Physics {
             update(i)
             if incoming > 1e-7 {
                 report.rails.append(b.id)
+                #if !EIGHT
+                if b.id == 19 {
+                    let previous = report.blueJawPocket ?? hit.jawPocket
+                    report.blueJawPocket = previous == hit.jawPocket ? previous : -1
+                }
+                #endif
                 events.append(Impact(kind:.rail,id:b.id,other:j,speed:incoming,position:b.p))
             }
         case .pocket:

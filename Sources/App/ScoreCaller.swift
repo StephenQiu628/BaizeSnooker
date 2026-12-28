@@ -88,10 +88,21 @@ final class ScoreCaller {
         if after.freeBallAvailable && ruling.penalty>0 {speak("Free ball",volume:volume)}
         if !after.touching.isEmpty && !after.inHand && after.winner==nil {speak("Touching ball",volume:volume)}
         if !practice {
+            if !before.blueDecider && after.blueDecider {speak("Blue ball shootout",volume:volume)}
+            if before.target==7 && after.target==8 && after.winner==nil {speak("Golden ball",volume:volume)}
             if !before.tieBreak && after.tieBreak {speak("Re-spotted black",volume:volume)}
             if let winner=after.winner {frameWon(winner,pro:pro,done:done,option:option,volume:volume)}
             if after.missWarning && ruling.miss {warn(option:option,volume:volume)}
         }
+    }
+    func timeCall(_ ruling:Ruling,after:Frame,side:Int,pro:Int?,option:RefereeMode,volume:Double) {
+        guard Self.permitted(option:option,practice:false,volume:volume) else {return}
+        if ruling.penalty>0 {
+            speak("Time foul",volume:volume)
+            speak(player(1-side,pro)+", "+Self.words(ruling.penalty),volume:volume)
+        } else {speak("Time",volume:volume)}
+        if let winner=after.winner {frameWon(winner,pro:pro,done:true,option:option,volume:volume)}
+        else if after.blueDecider {speak("Blue ball shootout",volume:volume)}
     }
     func frameWon(_ winner:Int,pro:Int?,done:Bool,option:RefereeMode,volume:Double) {
         guard Self.permitted(option:option,practice:false,volume:volume) else {return}

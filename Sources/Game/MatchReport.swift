@@ -43,6 +43,8 @@ struct MatchReport:Codable {
         hidden.attempts == tight.attempts && cover.made<=hidden.made && cover.attempts<=hidden.attempts
     }
     mutating func observe(_ h:History,after f:Frame) {
+        // A successful sudden-death blue changes only the shootout tally.
+        guard !h.frame.blueDecider else {return}
         if h.frame.fullyBlocked {
             let player=h.frame.turn==0
             var record=(player ? humanEscapes:rivalEscapes) ?? EscapeRecord()

@@ -10,6 +10,18 @@ struct Ruling: Codable, Equatable {
     var miss: Bool = false
 }
 
+enum SpecialRule: String, Codable {
+    case gold, shootout
+}
+
+private struct ShootoutState: Codable, Equatable {
+    var opener: Int
+    var anywhere = false
+    var blue = false
+    var attempts = [0, 0]
+    var pots = [0, 0]
+}
+
 /// Two-player, non-aggregate snooker. All values and coordinate tests are in
 /// SI units. Both the user and computer feed this same referee.
 /// Reference: WPBSA Official Rules (2024), Snooker §§2–3.
@@ -17,8 +29,17 @@ struct Frame: Codable, Equatable {
     var balls: [Ball]
     var scores = [0, 0]
     var turn: Int
-    /// 1 = Reds; 0 = colour after a red; 2...7 = ordered clearance.
+    /// 1 = Reds; 0 = colour after a red; 2...7 = ordered clearance;
+    /// 8 = the single gold attempt after a regulation maximum.
     var target = 1
+    // Both fields decode as nil in saves from before the special events.
+    private(set) var special: SpecialRule?
+    private var shootout: ShootoutState?
+    var goldOn: Bool { special == .gold && balls.indices.contains(Table.goldID) && balls[Table.goldID].on }
+    var handAnywhere: Bool { inHand && shootout?.anywhere == true }
+    var blueDecider: Bool { shootout?.blue == true }
+    var blueAttempts: [Int] { shootout?.attempts ?? [0,0] }
+    var bluePots: [Int] { shootout?.pots ?? [0,0] }
     var run = 0
     var high = [0, 0]
     var inHand = true
@@ -45,14 +66,40 @@ struct Frame: Codable, Equatable {
     }
     private var bonusInBreak: Bool?
     var maximumLive: Bool {
-        winner == nil && !tieBreak && !freeBallAvailable && !(run > 0 && bonusInBreak == true)
-            && run + remaining == 147
+        winner == nil && !tieBreak && !blueDecider && target != 8 && !freeBallAvailable
+            && !(run > 0 && bonusInBreak == true) && run == 147 - remaining
     }
 
-    init(first: Int = 0, seed: UInt64 = 0x147, balls: [Ball] = Table.rack()) {
+    // A free-ball red rules out a natural maximum for this visit, but
+    // either player can still start a fresh 147 while all 15 reds remain.
+    // Use the same test after a stroke, on replacement and when loading.
+    private var keepGold: Bool {
+        guard special == .gold, balls.indices.contains(Table.goldID),
+              winner == nil, !tieBreak else { return false }
+        return maximumLive || balls[1...15].allSatisfy(\.on)
+    }
+
+    private mutating func updateGold() {
+        guard special == .gold, balls.indices.contains(Table.goldID) else { return }
+        if !keepGold {
+            balls[Table.goldID].on = false
+        } else if !goldOn {
+            // A foul can pocket the gold before any red has left the
+            // table. A gold merely moved by a collision stays where it is.
+            respot(Table.goldID)
+        }
+    }
+
+    init(first: Int = 0, seed: UInt64 = 0x147, balls: [Ball] = Table.rack(),
+         special: SpecialRule? = nil) {
         self.balls = balls
         turn = first == 1 ? 1 : 0
         drawSeed = seed
+        self.special = special
+        if special == .gold && balls.count == Table.goldID {
+            self.balls.append(Ball(Table.goldID, Table.spot(8)))
+        }
+        if special == .shootout { shootout = ShootoutState(opener: turn) }
     }
 
     var missWarning: Bool { fullMissCount >= 2 && winner == nil }
@@ -60,9 +107,12 @@ struct Frame: Codable, Equatable {
     /// Maximum in one visit, including a nominated free ball if available.
     var remaining: Int {availablePoints(for:turn,usingFreeBall:true)}
     private func availablePoints(for player:Int,usingFreeBall:Bool) -> Int {
-        if winner != nil { return 0 }
+        if winner != nil || blueDecider { return 0 }
+        // The conditional 20 is a bonus, unavailable in a chase. Adding
+        // it to every red or to the clear-up would break the 147 test.
+        if target == 8 { return goldOn && player == turn ? 20 : 0 }
         var reds = 0, colours = 0, top = 0
-        for b in balls where b.on && b.id > 0 {
+        for b in balls where b.on && b.id > 0 && b.id < Table.goldID {
             if b.value == 1 { reds += 1 } else {
                 colours += b.value
                 top = max(top, b.value)
@@ -78,7 +128,7 @@ struct Frame: Codable, Equatable {
     /// may be worth more. Clearing for a tie keeps a re-spotted black alive.
     /// Only the incoming player can use their own free ball or colour bonus.
     func snookersNeeded(by player:Int,usingFreeBall:Bool=true) -> Int {
-        guard winner == nil, target != 7, (0...1).contains(player) else {return 0}
+        guard winner == nil, target < 7, !blueDecider, (0...1).contains(player) else {return 0}
         let available=availablePoints(for:player,usingFreeBall:usingFreeBall)
         let deficit=max(0,scores[1-player]-scores[player]-available)
         let penalty=max(4,target)
@@ -95,12 +145,12 @@ struct Frame: Codable, Equatable {
     /// This is the computer player's sporting decision, never a referee
     /// ruling. A human may always continue while the frame is still live.
     var computerWouldConcede:Bool {
-        guard winner == nil, target != 0, run == 0, !freeBallAvailable else {return false}
+        guard winner == nil, special != .shootout, target != 0, run == 0, !freeBallAvailable else {return false}
         return snookersNeeded(by:turn)>3
     }
 
     private func on(_ b: Ball) -> Bool {
-        b.id != 0 && b.on && (target == 0 ? b.value > 1 : b.value == target)
+        b.id != 0 && b.on && Table.isOn(b.id, target:target)
     }
 
     var touching: [Int] {
@@ -125,7 +175,8 @@ struct Frame: Codable, Equatable {
 
     @discardableResult mutating func place(_ p: V) -> Bool {
         guard winner == nil, inHand, balls.first?.id == 0,
-              Self.insideD(p), vacant(p, ignoring: 0) else { return false }
+              (handAnywhere ? Self.onBed(p) : Self.insideD(p)),
+              vacant(p, ignoring: 0) else { return false }
         balls[0] = Ball(0, p)
         return true
     }
@@ -159,6 +210,8 @@ struct Frame: Codable, Equatable {
         }
         run = 0
         freeBallAvailable = false
+        // A foul ends the visit even when the opponent restores the layout.
+        updateGold()
         repeatAllowed = false
         replacementAllowed = false
         previousFullMiss = false
@@ -174,6 +227,8 @@ struct Frame: Codable, Equatable {
         replacementAllowed = false
         fullMissCount = 0
         restoredAttempts = nil
+        shootout?.anywhere = false
+        if goldOn { balls[Table.goldID].on = false }
     }
 
     /// Every distinct potted ball counts once. The report records event order;
@@ -182,10 +237,12 @@ struct Frame: Codable, Equatable {
                                           nominated: Int? = nil, freeBall: Int? = nil,
                                           direction: V? = nil) -> Ruling {
         guard winner == nil else { return Ruling(message: "本局已结束") }
-        guard balls.first?.on == true, balls.count <= 22, balls.count == final.count,
+        guard balls.first?.on == true, balls.count <= (special == .gold ? 23 : 22), balls.count == final.count,
               final.indices.allSatisfy({ balls[$0].id == $0 && final[$0].id == $0 }) else {
             return Ruling(message: "球位数据不完整")
         }
+        if blueDecider { return attemptBlue(report, final:final) }
+        if target == 8 { return attemptGold(report, final:final) }
         let was = self
         let striker = turn, other = 1 - turn
         let oldTarget = target
@@ -195,7 +252,7 @@ struct Frame: Codable, Equatable {
         for b in balls where b.on && !final[b.id].on { pots.insert(b.id) }
 
         func activeColour(_ id: Int?) -> Int? {
-            guard let id, was.balls.indices.contains(id), id >= 16, was.balls[id].on else { return nil }
+            guard let id, was.balls.indices.contains(id), (16...21).contains(id), was.balls[id].on else { return nil }
             return id
         }
         let free = activeColour(freeBall).flatMap {
@@ -227,8 +284,12 @@ struct Frame: Codable, Equatable {
                               (free.map(contacts.contains) ?? true))
         var foul: String?
         var involved = value
+        func liability(_ id: Int) -> Int {
+            if id == Table.goldID { return 4 }
+            return id == free ? value : Table.value(id)
+        }
         if !firstOK {
-            involved = max(involved, contacts.map { $0 == free ? value : Table.value($0) }.max() ?? 0)
+            involved = max(involved, contacts.map(liability).max() ?? 0)
             if contacts.isEmpty { foul = "未碰到目标球" }
             else if contacts.count > 1 { foul = "同时碰到不同目标" }
             else { foul = "先碰" + Table.names[Table.value(contacts[0])] }
@@ -236,15 +297,22 @@ struct Frame: Codable, Equatable {
         if push { foul = "贴球推杆" }
         if oldTarget == 0 && colour == nil { involved = 7 }
         if pots.contains(0) { foul = "白球落袋" }
-        let wrong = pots.filter { $0 != 0 && !legal($0) }.map(Table.value).max()
-        if let wrong {
-            involved = max(involved, wrong)
-            if foul == nil { foul = "误进" + Table.names[wrong] }
+        let wrong = pots.filter { $0 != 0 && !legal($0) }
+        if let penalty = wrong.map(liability).max(), let name = wrong.map(Table.value).max() {
+            involved = max(involved, penalty)
+            if foul == nil { foul = "误进" + Table.names[name] }
+        }
+        // WPBSA Shootout §17 applies to the whole stroke. A cushion en
+        // route to a legal escape counts even before object contact.
+        if special == .shootout && pots.isEmpty && report.rails.isEmpty {
+            if foul == nil { foul = "未碰库或落袋" }
+            involved = max(involved, 5)
         }
 
         balls = final
         for id in pots { balls[id].on = false }
         inHand = false
+        shootout?.anywhere = false
         blackChoice = nil
         freeBallAvailable = false
         repeatAllowed = false
@@ -260,7 +328,7 @@ struct Frame: Codable, Equatable {
 
         // Only the ball on in an ordered clearance can stay down legally.
         // During the red phase even the colour after the final red returns.
-        let returning = pots.filter { $0 >= 16 && (foul != nil || oldTarget <= 1 || $0 == free) }
+        let returning = pots.filter { (16...21).contains($0) && (foul != nil || oldTarget <= 1 || $0 == free) }
         // Reserve all available home spots first. Higher-value precedence
         // applies only among colours that have lost their own spots (§3.7).
         for id in returning {
@@ -268,7 +336,7 @@ struct Frame: Codable, Equatable {
             if vacant(home) { balls[id] = Ball(id, home) }
         }
         for id in returning.sorted(by: >) where !balls[id].on { respot(id) }
-        if pots.contains(0) { returnWhite() }
+        if pots.contains(0) && special != .shootout { returnWhite() }
 
         if let foul {
             outcome.penalty = max(4, involved)
@@ -281,7 +349,7 @@ struct Frame: Codable, Equatable {
             // block we approximate best endeavour conservatively: first
             // demonstrate a legal cushion route on the original layout. A
             // failed search does not establish that a player could do better.
-            if !firstOK && !lastBlack {
+            if !firstOK && !lastBlack && special != .shootout {
                 let before = abs(was.scores[0] - was.scores[1]) <= was.remaining
                 let after = abs(scores[0] - scores[1]) <= remaining
                 if was.fullMissCount > 0 || (before && after && was.canRequireContact) {
@@ -294,12 +362,15 @@ struct Frame: Codable, Equatable {
                     }
                 }
             }
-            repeatAllowed = true
+            repeatAllowed = special != .shootout
             replacementAllowed = outcome.miss
         } else if !pots.isEmpty {
             outcome.points = oldTarget == 1 ? pots.count : value
             scores[striker] += outcome.points
-            if run == 0 { bonusInBreak = nil }
+            // After replacement a new visit may start on the colour that
+            // followed a free-ball red in the previous visit. This extra
+            // colour cannot count towards a natural fifteen-red maximum.
+            if run == 0 { bonusInBreak = oldTarget == 0 ? true : nil }
             if free != nil { bonusInBreak = true }
             run += outcome.points
             high[striker] = max(high[striker], run)
@@ -313,31 +384,44 @@ struct Frame: Codable, Equatable {
             outcome.message = "换手"
         }
 
+        if lastBlack && was.goldOn && was.maximumLive && outcome.points == 7 && run == 147 && goldOn {
+            target = 8
+            outcome.message += " · 满分 147，挑战金球"
+            return outcome
+        }
+        updateGold()
         if lastBlack && (outcome.points > 0 || outcome.penalty > 0) {
             if scores[0] == scores[1] {
-                restartBlack()
-                outcome.message += " · 平分重摆黑球"
+                if special == .shootout {
+                    outcome.message += " · " + finishClock().message
+                } else {
+                    restartBlack()
+                    outcome.message += " · 平分重摆黑球"
+                }
             } else {
                 end(scores[0] > scores[1] ? 0 : 1)
             }
         } else if countObjects == 0 {
             // Single-object practice positions need no artificial extra ball.
             end(scores[0] >= scores[1] ? 0 : 1)
-        } else if target == 7 && scores[1-turn] > scores[turn] + 7 {
+        } else if target == 7 && scores[1-turn] > scores[turn] + 7 && special != .shootout {
             // The leading striker may play the last black to finish a break.
             end(1-turn)
+        } else if outcome.penalty > 0 && special == .shootout {
+            offerBallInHand(&outcome)
         } else if outcome.penalty > 0 {
             freeBallAvailable = isSnookered()
             if freeBallAvailable { outcome.message += " · 自由球" }
         }
+        if special == .shootout && !balls[0].on { balls[0] = Ball(0,Table.cue) }
         return outcome
     }
 
-    private var hasColour: Bool { balls.contains { $0.on && $0.id >= 16 } }
+    private var hasColour: Bool { balls.contains { $0.on && (16...21).contains($0.id) } }
     private var countObjects: Int { balls.reduce(0) { $0 + ($1.on && $1.id > 0 ? 1 : 0) } }
 
     private func nextTarget() -> Int {
-        balls.first(where: { $0.on && $0.id > 0 })?.value ?? 7
+        balls.first(where: { $0.on && $0.id > 0 && $0.id < Table.goldID })?.value ?? 7
     }
 
     private mutating func restartBlack() {
@@ -407,6 +491,7 @@ struct Frame: Codable, Equatable {
     /// cushions and other balls on. In hand, search the entire D.
     func isSnookered() -> Bool {
         guard winner == nil, countObjects > 1 else { return false }
+        if handAnywhere { return !hasOpenContact }
         for b in balls where on(b) {
             if !blocked(b, from: balls[0].p) { return false }
             if inHand && visitD(seeing: b, where: { !blocked(b, from: $0) }) != nil { return false }
@@ -487,6 +572,7 @@ struct Frame: Codable, Equatable {
     }
 
     func hasDirectContact(fullOnly: Bool) -> Bool {
+        if handAnywhere { return hasOpenContact }
         for b in balls where on(b) {
             let sees: (V) -> Bool = { start in
                 let v = b.p - start
@@ -618,5 +704,207 @@ struct Frame: Codable, Equatable {
             }
         }
         return nil
+    }
+}
+
+// MARK: - Special events
+
+extension Frame {
+    /// The regular save validator checks coordinates, scores and identifiers.
+    /// This part rejects impossible combinations before a replay can index
+    /// the extra ball or the sudden-death counters.
+    var specialStateValid: Bool {
+        guard balls.count == (special == .gold ? 23 : 22), balls[0].on,
+              (0...1).contains(turn), (0...7).contains(target) || target == 8 && special == .gold,
+              scores.count == 2, high.count == 2 else { return false }
+        if special == .gold {
+            guard balls[Table.goldID].id == Table.goldID, shootout == nil else { return false }
+            if target == 8 {
+                guard !tieBreak, !freeBallAvailable, !inHand,
+                      !balls[1...21].contains(where: { $0.on }) else { return false }
+                if winner != nil { return !goldOn && (high[turn] == 147 || high[turn] == 167) }
+                return goldOn && run == 147 && high[turn] == 147 && scores[turn] >= 147 && bonusInBreak != true
+            }
+            return keepGold == goldOn
+        }
+        guard special == .shootout else { return shootout == nil }
+        guard let state = shootout, (0...1).contains(state.opener),
+              state.attempts.count == 2, state.pots.count == 2,
+              !repeatAllowed, !replacementAllowed, !tieBreak, blackChoice == nil,
+              (!state.anywhere || inHand), (!freeBallAvailable || handAnywhere),
+              (!inHand || (handAnywhere ? Self.onBed(balls[0].p) : Self.insideD(balls[0].p)))
+        else { return false }
+        if !state.blue { return state.attempts == [0,0] && state.pots == [0,0] }
+        guard scores[0] == scores[1], target == 5, !state.anywhere, run == 0,
+              inHand == (winner == nil), balls[19].p == Table.spot(5),
+              balls.indices.allSatisfy({ balls[$0].on == ($0 == 0 || $0 == 19) }),
+              state.attempts.allSatisfy({ (0...1_000_000_000).contains($0) }),
+              (0...1).allSatisfy({ (0...state.attempts[$0]).contains(state.pots[$0]) })
+        else { return false }
+        let a = state.opener, b = 1 - a
+        if state.attempts[a] == state.attempts[b] {
+            guard turn == a else { return false }
+            if state.pots[a] == state.pots[b] { return true } // may have conceded
+            return abs(state.pots[a] - state.pots[b]) == 1 && winner == (state.pots[a] > state.pots[b] ? a : b)
+        }
+        return turn == b && state.attempts[a] == state.attempts[b] + 1
+            && (0...1).contains(state.pots[a] - state.pots[b])
+    }
+
+    /// WST, Riyadh Season. The shot immediately following the last black
+    /// is the entire gold attempt. A miss cannot hand a second try to anyone.
+    private mutating func attemptGold(_ report: StrokeReport, final: [Ball]) -> Ruling {
+        guard goldOn, run == 147, bonusInBreak != true else { return Ruling(message:"无金球机会") }
+        let scratch = !final[0].on || report.potted.contains(0)
+        let foul = scratch || report.first != [Table.goldID]
+        let potted = !final[Table.goldID].on || report.potted.contains(Table.goldID)
+        balls = final
+        if scratch { balls[0] = Ball(0,Table.cue) }
+        var result = Ruling()
+        if !foul && potted {
+            result.points = 20
+            run += result.points
+            high[turn] = max(high[turn],run)
+            scores[turn] += result.points
+            result.message = "金球 +20 · 单杆 167"
+        } else {
+            run = 0
+            if foul {
+                result.penalty = 4
+                scores[1-turn] += result.penalty
+                result.message = (scratch ? "白球落袋" : "未碰到金球") + " · 罚 4 分"
+            } else {
+                result.message = "金球未进 · 单杆 147"
+            }
+        }
+        end(scores[turn] >= scores[1-turn] ? turn : 1-turn)
+        return result
+    }
+
+    /// A time foul is a change of turn, not a simulated stroke. In
+    /// particular it cannot earn a free replay or move any object balls.
+    @discardableResult mutating func shotTimeout(nominated: Int? = nil) -> Ruling {
+        guard special == .shootout, !blueDecider, winner == nil else { return Ruling() }
+        let colour = nominated.flatMap { (16...21).contains($0) ? Table.value($0) : nil }
+        let penalty = max(5, target == 0 ? (colour ?? 5) : target)
+        var result = Ruling(penalty:penalty, message:"出杆超时 · 罚 \(penalty) 分")
+        let lastBlack = target == 7
+        turn = 1-turn
+        scores[turn] += penalty
+        run = 0
+        target = nextTarget()
+        freeBallAvailable = false
+        if lastBlack {
+            result.message += " · " + finishClock().message
+        } else {
+            offerBallInHand(&result)
+        }
+        return result
+    }
+
+    /// Play calls this only after resolving an in-flight buzzer beater.
+    /// Start with the original order until the lag winner chooses who
+    /// takes the first blue. Older games can keep their existing order.
+    @discardableResult mutating func finishClock() -> Ruling {
+        guard special == .shootout, let state = shootout, !state.blue, winner == nil else { return Ruling() }
+        if scores[0] != scores[1] {
+            end(scores[0] > scores[1] ? 0 : 1)
+            return Ruling(message:"限时赛结束")
+        }
+        turn = state.opener
+        target = 5
+        run = 0
+        freeBallAvailable = false
+        shootout?.anywhere = false
+        shootout?.blue = true
+        resetBlue()
+        return Ruling(message:"平分 · 蓝球点球决胜")
+    }
+
+    /// The lag winner's second choice is independent of the break-off.
+    /// Once a blue has been attempted, even a scoreless pair fixes the order.
+    @discardableResult mutating func chooseBlue(_ player: Int) -> Bool {
+        guard winner == nil, blueDecider, blueAttempts == [0,0], (0...1).contains(player) else { return false }
+        shootout?.opener = player
+        turn = player
+        resetBlue()
+        return true
+    }
+
+    private mutating func resetBlue() {
+        for id in balls.indices { balls[id].on = false }
+        balls[0] = Ball(0,Table.cue)
+        balls[19] = Ball(19,Table.spot(5))
+        inHand = true
+    }
+
+    private mutating func attemptBlue(_ report: StrokeReport, final: [Ball]) -> Ruling {
+        guard var state = shootout else { return Ruling() }
+        let legal = report.directBlue && final[0].on && Self.insideD(balls[0].p)
+        state.attempts[turn] += 1
+        if legal { state.pots[turn] += 1 }
+        shootout = state
+        turn = 1-turn
+        resetBlue()
+        let pots = state.pots
+        if state.attempts[0] == state.attempts[1] && pots[0] != pots[1] {
+            end(pots[0] > pots[1] ? 0 : 1)
+        }
+        // Record only the shootout goals. No break points, foul points or
+        // high breaks can be added once the match clock has ended.
+        let message = legal ? "蓝球命中" : (report.potted.contains(19) ? "蓝球无效" : "蓝球未进")
+        return Ruling(message:"\(message) · 点球 \(pots[0]) – \(pots[1])")
+    }
+
+    private static func onBed(_ p: V) -> Bool {
+        guard abs(p.x) <= Table.w-Table.r, abs(p.y) <= Table.l-Table.r else { return false }
+        return Table.pockets.indices.allSatisfy { (p-Table.pockets[$0]).len >= Table.pocketRadius($0) }
+    }
+
+    private mutating func offerBallInHand(_ result: inout Ruling) {
+        shootout?.anywhere = true
+        returnWhite()
+        freeBallAvailable = !hasOpenContact
+        result.message += freeBallAvailable ? " · 全台手中球 · 自由球" : " · 全台手中球"
+    }
+
+    // Shootout §19(ii) reserves a free ball for a ball on sealed off even
+    // from hand. Sweep the possible contact circle, splitting at each
+    // obstacle and rail. This catches a narrow opening between two blockers.
+    private var hasOpenContact: Bool {
+        let gap = Table.d + 0.000002
+        for object in balls where on(object) {
+            let centre = object.p
+            var angles = [-Double.pi, 0.0, Double.pi]
+            func cut(_ delta: V, _ radius: Double) {
+                let distance = delta.len
+                guard distance > 0, distance <= gap+radius, distance >= abs(gap-radius) else { return }
+                let arc = acos(clamp((gap*gap+distance*distance-radius*radius)/(2*gap*distance), -1, 1))
+                for a in [delta.yaw-arc, delta.yaw+arc] { angles.append(atan2(sin(a),cos(a))) }
+            }
+            for b in balls where b.on && b.id != 0 && b.id != object.id { cut(b.p-centre,Table.d+1e-6) }
+            for i in Table.pockets.indices { cut(Table.pockets[i]-centre,Table.pocketRadius(i)) }
+            for sign in [-1.0,1.0] {
+                let x = (sign*(Table.w-Table.r) - centre.x) / gap
+                let y = (sign*(Table.l-Table.r) - centre.y) / gap
+                if abs(x) < 1 { angles += [asin(x), sign * Double.pi - asin(x)] }
+                if abs(y) < 1 { angles += [acos(y), -acos(y)] }
+            }
+            angles.sort()
+            for i in 1..<angles.count {
+                let p = centre + V.dir(0.5*(angles[i]+angles[i-1]))*gap
+                if Self.onBed(p) && vacant(p,ignoring:0) { return true }
+            }
+        }
+        return false
+    }
+}
+
+extension StrokeReport {
+    var directBlue: Bool {
+        guard first == [19], potted == [19], (railsBeforeContact ?? 0) == 0 else { return false }
+        guard rails.contains(19) else { return true }
+        guard let jaw = blueJawPocket, (0...5).contains(jaw) else { return false }
+        return pockets.first == jaw
     }
 }

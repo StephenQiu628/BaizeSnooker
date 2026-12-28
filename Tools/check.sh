@@ -17,7 +17,13 @@ swiftc $flags -D GAME_PHYSICS -D STRESS_RULES $core Tests/RulesTests.swift -o "$
 "$t/rules"
 swiftc $flags $core Sources/Game/*.swift Tests/GameTests.swift -o "$t/game"
 "$t/game"
-for test in ProTests WorldDrawTests; do
+swiftc $flags Sources/Core/Table.swift Sources/Game/CueCollection.swift Sources/Renderer/Lens.swift Tests/CueTests.swift -o "$t/cues"
+"$t/cues"
+swiftc $flags -D GAME_CLOCK $core Sources/Game/*.swift Tests/SpecialRulesTests.swift -o "$t/special"
+"$t/special"
+swiftc $flags $core Sources/Game/OpeningLag.swift Tests/OpeningLagTests.swift -o "$t/lag"
+"$t/lag"
+for test in ProTests WorldDrawTests CircuitTests TourGameplayTests TourIntegrityTests; do
     swiftc $flags $core Sources/Game/*.swift "Tests/$test.swift" -o "$t/$test"
     "$t/$test"
 done

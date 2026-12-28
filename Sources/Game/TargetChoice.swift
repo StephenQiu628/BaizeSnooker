@@ -15,7 +15,7 @@ extension Coach {
 
     static func breakOff(_ frame: Frame) -> Bool {
         // A white returned to the D after an in-off is not a new opening.
-        frame.inHand && frame.target == 1 && frame.balls.count > 15 &&
+        frame.inHand && !frame.handAnywhere && frame.target == 1 && frame.balls.count > 15 &&
             (1...15).allSatisfy { frame.balls[$0].on && frame.balls[$0].p == initialRack[$0].p }
     }
 
@@ -26,7 +26,7 @@ extension Coach {
     static func targetChoices(_ frame: Frame, free: Int? = nil) -> [TargetChoice] {
         guard frame.winner == nil, let cue = frame.balls.first, cue.on else { return [] }
         let live = frame.balls.dropFirst().filter(\.on)
-        if let free, frame.freeBallAvailable, free >= 16,
+        if let free, frame.freeBallAvailable, (16...21).contains(free),
            let ball = live.first(where: { $0.id == free && $0.value != frame.target }) {
             let access = contacts(cue.p, ball, live)
             return [TargetChoice(id: free, pocket: nil, score: 0, centreVisible: access.centre)]
@@ -40,7 +40,7 @@ extension Coach {
             }
         }
         var choices: [TargetChoice] = []
-        for ball in live where frame.target == 0 ? ball.value > 1 : ball.value == frame.target {
+        for ball in live where frame.target == 0 ? (2...7).contains(ball.value) : ball.value == frame.target {
             let access = contacts(cue.p, ball, live)
             let ease: Double
             if opening && ball.id == 15 {

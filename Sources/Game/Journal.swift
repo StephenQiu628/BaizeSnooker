@@ -12,6 +12,11 @@ final class Season:Codable {
     var journey:Match?
     var exhibition:Match?
     var draw:WorldDraw?
+    // New fields are optional so older editions decode byte-for-byte without
+    // bootstrapping a new tour or spending any of the player's prize money.
+    var circuit:CareerCircuit?
+    var campaign:Match?
+    var cueCollection:CueCollection?
     var last:GameMode?
     init(){schema=1}
     subscript(_ mode:GameMode)->Match? {
@@ -20,6 +25,7 @@ final class Season:Codable {
             case .practice:return practice
             case .ranking:return ranking
             case .exhibition:return exhibition
+            case .circuit:return campaign
             default:return journey
             }
         }
@@ -28,13 +34,14 @@ final class Season:Codable {
             case .practice:practice=newValue
             case .ranking:ranking=newValue
             case .exhibition:exhibition=newValue
+            case .circuit:campaign=newValue
             default:journey=newValue
             }
         }
     }
     var resumable:Match? {
         if let last, let m=self[last], !m.done, m.lastGrade == nil {return m}
-        return [journey,ranking,exhibition,practice].compactMap{$0}.first(where:{ !$0.done && $0.lastGrade == nil })
+        return [journey,campaign,ranking,exhibition,practice].compactMap{$0}.first(where:{ !$0.done && $0.lastGrade == nil })
     }
 
     // A 1.0 championship has no bracket. Finish the original fixed path
@@ -78,6 +85,11 @@ final class Season:Codable {
             }
             m=Match(.practice,Rival("练习",0,.balanced),0,drill:drill ?? .straight)
         case .ranking:m=Match(.ranking,career.opponent,career.played)
+        case .circuit:
+            // The calendar uses enterEvent directly and never calls this
+            // legacy non-optional entry point for a closed draw.
+            guard let m=enterEvent() else {preconditionFailure("No fixture scheduled for this player")}
+            return m
         case .exhibition:return challenge(exhibition?.rival.proID ?? 1)
         case .ladder:
             let i=min(career.qualified,2)
@@ -98,6 +110,7 @@ final class Season:Codable {
     func recordMatch(_ m:Match) {
         guard !m.recorded,self[m.mode] === m else {return}
         if m.mode == .world {draw?.update(m)}
+        if m.mode == .circuit {submitFrame(m)}
         career.recordMatch(m)
     }
     func settle(_ m:Match, result:Physics, stroke:Stroke) {
@@ -111,7 +124,7 @@ final class Season:Codable {
     }
     func restorePending() -> Bool {
         var changed=false
-        for m in [practice,ranking,journey,exhibition].compactMap({$0})+Array(practiceShelf.values) {
+        for m in [practice,ranking,journey,exhibition,campaign].compactMap({$0})+Array(practiceShelf.values) {
             guard let stroke=m.pending else {continue}
             var sim=Physics(balls:m.frame.balls,shot:stroke.shot)
             sim.finish()
@@ -135,43 +148,53 @@ final class Season:Codable {
               (0...1).contains(options.soundLevel),(0.5...4.0).contains(options.speedAI),
               (0.3...3.0).contains(options.sensitivity),(0.15...1.3).contains(options.elevation),options.lastGuide != .off else {return false}
         func sane(_ frame:Frame)->Bool {
-            guard frame.balls.count==22,frame.scores.count==2,frame.high.count==2,
+            guard (22...23).contains(frame.balls.count),frame.scores.count==2,frame.high.count==2,
                   (frame.scores+frame.high+[frame.run]).allSatisfy({(0...1_000_000_000).contains($0)}),
-                  (0...1).contains(frame.turn),(0...7).contains(frame.target),frame.balls[0].on else {return false}
+                  (0...1).contains(frame.turn),frame.balls[0].on else {return false}
             for (i,b) in frame.balls.enumerated() where b.id != i || !b.p.x.isFinite ||
                 !b.p.y.isFinite || b.roll.len>20 || b.v.len>20 || abs(b.side)>20 || (b.on && (abs(b.p.x)>1.0 || abs(b.p.y)>1.9)) {return false}
-            return frame.winner.map{ (0...1).contains($0) } ?? true
+            return frame.specialStateValid && (frame.winner.map{ (0...1).contains($0) } ?? true)
         }
         func safe(_ s:Shot) -> Bool {
             s.yaw.isFinite && (0...1).contains(s.power) && s.spin.len<=1.000001
         }
-        func validPlan(_ p:Plan)->Bool {
-            safe(p.shot) && (1...21).contains(p.ball) && (p.pocket.map { (0...5).contains($0) } ?? true)
+        func validPlan(_ p:Plan,limit:Int)->Bool {
+            safe(p.shot) && (1..<limit).contains(p.ball) && (p.pocket.map { (0...5).contains($0) } ?? true)
             && (p.freeBall.map { (16...21).contains($0) } ?? true)
             && (p.cuePlacement.map { abs($0.x) <= 1 && abs($0.y) <= 1.9 } ?? true)
         }
-        func validStroke(_ s:Stroke)->Bool {
+        func validStroke(_ s:Stroke,in frame:Frame)->Bool {
+            let limit=frame.balls.count
+            guard limit>=2 else {return false}
+            func valid(_ p:Plan)->Bool {validPlan(p,limit:limit)}
             if let plan=s.insight {
-                guard validPlan(plan.intended),plan.intended.ball==s.choice?.id,
+                guard valid(plan.intended),plan.intended.ball==s.choice?.id,
                       plan.intended.tactic==s.tactic,plan.intended.pocket==s.choice?.pocket,
-                      plan.next.map(validPlan) ?? true,plan.alternative.map(validPlan) ?? true,
-                      plan.insurance.map(validPlan) ?? true,
-                      plan.following.map({(1...21).contains($0)}) ?? true,
+                      plan.next.map(valid) ?? true,plan.alternative.map(valid) ?? true,
+                      plan.insurance.map(valid) ?? true,
+                      plan.following.map({(1..<limit).contains($0)}) ?? true,
                       plan.difficulty.map({(0...2).contains($0)}) ?? true else {return false}
             }
             if let choice=s.choice {
-                guard (1...21).contains(choice.id),choice.pocket.map({(0...5).contains($0)}) ?? true else {return false}
+                guard (1..<limit).contains(choice.id),choice.pocket.map({(0...5).contains($0)}) ?? true else {return false}
             }
             return safe(s.shot) && [s.nominated,s.freeBall].compactMap({$0}).allSatisfy({(16...21).contains($0)})
         }
-        for m in [practice,ranking,journey,exhibition].compactMap({$0})+Array(practiceShelf.values) {
-            guard m.report?.valid != false, m.draftTarget.map({(1...21).contains($0)}) ?? true,
+        for m in [practice,ranking,journey,exhibition,campaign].compactMap({$0})+Array(practiceShelf.values) {
+            let special:SpecialRule?=m.drill == .golden ? .gold:m.event?.rule.special
+            guard sane(m.frame),m.frame.special==special,
+                  (m.clock != nil || (m.contest==nil && m.lagWinner==nil && m.blueStarter==nil)),
+                  m.contest?.valid != false,
+                  m.lagWinner.map({ (0...1).contains($0) && (m.contest == nil || m.contest?.winner==$0) }) ?? true,
+                  m.blueStarter.map({ (0...1).contains($0) && m.frame.blueDecider }) ?? true,
+                  m.mode == .circuit || (m.clock==nil && m.eventIndex==nil) else {return false}
+            guard m.report?.valid != false, m.draftTarget.map({(1..<m.frame.balls.count).contains($0)}) ?? true,
                   [m.draftColor,m.draftFree].compactMap({$0}).allSatisfy({(16...21).contains($0)}),
                   m.stats.allSatisfy({ stats in
-                [stats.shots,stats.scores,stats.fouls,stats.centuries,stats.safetyCount,stats.middleCount,stats.bankCount]
+                [stats.shots,stats.scores,stats.fouls,stats.centuries,stats.safetyCount,stats.middleCount,stats.bankCount,stats.maximums ?? 0,stats.golds ?? 0]
                     .allSatisfy({ (0...1_000_000_000).contains($0) })
-            }),m.draft.map(safe) ?? true,m.pending.map(validStroke) ?? true,m.drillStart.map(sane) ?? true,
-                  sane(m.frame),m.high.count==2,m.stats.count==2,m.frames.count==2,
+            }),m.draft.map(safe) ?? true,m.pending.map({validStroke($0,in:m.frame)}) ?? true,m.drillStart.map(sane) ?? true,
+                  m.high.count==2,m.stats.count==2,m.frames.count==2,
                   (0...1_000_000_000).contains(m.shotSerial),(1...35).contains(m.bestOf),m.stage>=0,
                   m.frames.allSatisfy({(0...m.bestOf/2+1).contains($0)}),
                   (0...1).contains(m.rival.skill),(0...10000).contains(m.rival.rating),
@@ -182,18 +205,21 @@ final class Season:Codable {
             }
             for history in (m.studies ?? []) + [m.memo].compactMap({$0}) {
                 let r=history.report
-                guard sane(history.frame),validStroke(history.stroke),
-                      r.first.allSatisfy({(1...21).contains($0)}),
-                      (r.potted + r.rails).allSatisfy({(0...21).contains($0)}),
+                guard sane(history.frame),history.frame.special==m.frame.special,
+                      validStroke(history.stroke,in:history.frame),
+                      r.first.allSatisfy({(1..<history.frame.balls.count).contains($0)}),
+                      (r.potted + r.rails).allSatisfy({history.frame.balls.indices.contains($0)}),
+                      r.blueJawPocket.map({(-1...5).contains($0)}) ?? true,
                       r.pockets.count == r.potted.count,
                       r.pockets.allSatisfy({(0...5).contains($0)}) else {return false}
             }
             if m.mode == .ladder && m.stage>=3 || m.mode == .world && m.stage>=5 || (m.drill != nil) != m.isPractice {return false}
             if let id=m.rival.proID {
-                guard (m.mode == .world || m.mode == .exhibition),(1...32).contains(id),Pro.byID(id) != nil else {return false}
+                guard (m.mode == .world || m.mode == .exhibition || m.mode == .circuit),(1...32).contains(id),Pro.byID(id) != nil else {return false}
             }
-            if m.mode != .world && (m.roundSkill != nil || m.frameStartSerial != nil) {return false}
+            if m.mode != .world && m.mode != .circuit && (m.roundSkill != nil || m.frameStartSerial != nil) {return false}
         }
+        guard tourValid() else {return false}
         if let draw {return draw.valid(career:career,journey:journey)}
         if journey?.rival.proID != nil || journey?.roundSkill != nil || journey?.frameStartSerial != nil {return false}
         return true

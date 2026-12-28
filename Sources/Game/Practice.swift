@@ -7,7 +7,7 @@ struct Grade:Codable {
 }
 
 enum Drill:String,CaseIterable,Codable {
-    case straight, middle, long, draw, bank, safety, kick, multiRail, colours, lineup, solo
+    case straight, middle, long, draw, bank, safety, kick, multiRail, colours, lineup, rail, golden, solo
     var title:String {
         switch self {
         case .straight:return "直线入门"
@@ -20,6 +20,8 @@ enum Drill:String,CaseIterable,Codable {
         case .multiRail:return "多库解球"
         case .colours:return "清彩挑战"
         case .lineup:return "围黑练习"
+        case .rail:return "贴库瞄准"
+        case .golden:return "金球收尾"
         case .solo:return "自由练球"
         }
     }
@@ -35,6 +37,8 @@ enum Drill:String,CaseIterable,Codable {
         case .multiRail:return "白球至少碰两次库后先碰红球，不犯规。"
         case .colours:return "一杆从黄球清到黑球，连续拿下 27 分。"
         case .lineup:return "红黑交替，尝试打出 40 分以上的单杆。"
+        case .rail:return "白球紧贴长库，把红球切进右侧中袋。"
+        case .golden:return "从单杆 140 分起，连续打进最后的黑球和 20 分金球。"
         case .solo:return "完整 15 红练习。随时重打，或在俯视图自由摆球。"
         }
     }
@@ -50,15 +54,17 @@ enum Drill:String,CaseIterable,Codable {
         case .multiRail:return "蓝球紧贴出杆线路，先往身后的短库打。留足力量让白球绕回红球，按 H 比较路线。"
         case .colours:return "黄、绿、棕、蓝、粉、黑。进球前先看下一颗球的角度。"
         case .lineup:return "红球后可打任一彩球。把白球留在黑球附近有利于连续得分。"
+        case .rail:return "上下拖动调整视线。贴库时杆尾会抬高，挡住视线的杆身会淡出。按住 Shift 微调。"
+        case .golden:return "注意给底库中央的金球留角度。按 H 参考走位，按 R 重打。本练习不计赛季成绩或奖金。"
         case .solo:return "按 B 摆球，拖动任意一颗球。按 H 尝试推荐线路。"
         }
     }
     var isEscape:Bool {self == .kick || self == .multiRail}
-    var single:Bool { ![.colours,.lineup,.solo].contains(self) }
-    var focus:Int {self == .colours ? 16 : (self == .safety || self == .solo ? 15:1)}
+    var single:Bool { ![.colours,.lineup,.golden,.solo].contains(self) }
+    var focus:Int {self == .golden ? 21:self == .colours ? 16 : (self == .safety || self == .solo ? 15:1)}
     var index:Int { Self.allCases.firstIndex(of:self)! }
     func layout(seed:UInt64=147)->Frame {
-        var f=Frame(seed:seed)
+        var f=Frame(seed:seed,special:self == .golden ? .gold:nil)
         if self == .solo || self == .safety {return f}
         f.inHand=false
         for i in 1..<22 {f.balls[i].on=false}
@@ -69,6 +75,13 @@ enum Drill:String,CaseIterable,Codable {
         switch self {
         case .straight:straight(V(0.45,1.02),0.53)
         case .middle:put(0,V(-0.37,-0.42));put(1,V(0.31,0))
+        case .rail:
+            for i in 16...21 {f.balls[i].on=true}
+            put(0,V(-Table.w+Table.r,0.79));put(1,V(0.03,0.59))
+            put(20,V(0.39,1.13));put(21,V(-0.17,1.20))
+        case .golden:
+            f.target=7;f.run=140;f.scores[0]=140;f.high[0]=140
+            put(0,V(0.32,-0.9));put(21,V(0.69,-1.52))
         case .long:straight(V(0.51,1.06),2.51)
         case .draw:straight(V(0.45,1.02),0.245)
         case .bank:put(0,V(-0.11,-0.72));put(1,V(0.318,0.16))
@@ -98,6 +111,11 @@ enum Drill:String,CaseIterable,Codable {
             return Grade(cleared,(cleared ? "清台完成" : "本局结束") + " · 最高单杆 \(f.high[0]) 分")
         }
         if r.penalty>0 {return Grade(false,r.message)}
+        if self == .golden {
+            if f.run==167 {return Grade(true,"黑球接金球，完成 167 分收尾")}
+            if f.target==8 && f.winner==nil {return nil}
+            return Grade(false,h.frame.target==8 ? "金球未进，按 R 再试":"最后的黑球未进，按 R 再试")
+        }
         if isEscape {
             let n=h.report.railsBeforeContact ?? 0
             guard h.report.first==[1],self == .kick ? n==1:n>=2 else {
@@ -125,7 +143,7 @@ enum Drill:String,CaseIterable,Codable {
             return Grade(back >= 0.10, cm>0 ? "白球回拉 \(cm) 厘米" : "红球已进，白球没有退回起点")
         }
         if self == .bank && !h.report.rails.contains(1) {return Grade(false,"红球直进了，试试先碰库")}
-        if self == .middle && h.report.pockets.first != 3 {return Grade(false,"进球了，目标是右侧中袋")}
+        if (self == .middle || self == .rail) && h.report.pockets.first != 3 {return Grade(false,"进球了，目标是右侧中袋")}
         if (self == .straight || self == .long) && h.report.pockets.first != 5 {return Grade(false,"进球了，目标是右侧底袋")}
         return Grade(true,self == .bank ? "翻袋成功":"红球入袋")
     }
@@ -156,6 +174,10 @@ enum Coach {
             return options.isEmpty ? nil:options[index % options.count]
         }
         let shots = drill == .bank ? Opponent.banks(balls:f.balls,target:f.target):Opponent.pots(balls:f.balls,target:f.target)
+        if drill == .rail {return shots.first(where:{$0.pocket==3})?.shot}
+        if drill == .golden && f.target==8 && shots.isEmpty {
+            return Opponent.banks(balls:f.balls,target:8).first?.shot
+        }
         if drill == .draw {
             var s=Shot(yaw:(f.balls[1].p-f.balls[0].p).yaw)
             s.spin = V(0,-0.88)

@@ -18,9 +18,10 @@ private final class ObjectBuffer {
 final class Arena {
     let device:MTLDevice
     let queue:MTLCommandQueue
-    private let mesh, background, resolve: MTLRenderPipelineState
-    private let depthTest: MTLDepthStencilState
+    private let mesh, background, resolve, lacquer, whiteReveal: MTLRenderPipelineState
+    private let depthTest, behindSurface: MTLDepthStencilState
     private let seats, branding:MTLTexture
+    private let atelier:MTLTexture?
     private let table, ball, cue:ObjectBuffer
     private var depth, multi, scene:MTLTexture?
     private let samples:Int
@@ -47,27 +48,43 @@ final class Arena {
         self.device=device
         guard let queue=device.makeCommandQueue() else {throw GameError("无法建立 Metal 绘制队列。")}
         self.queue=queue
+        let loader = MTKTextureLoader(device:device)
+        let options: [MTKTextureLoader.Option:Any]=[.SRGB:false,.generateMipmaps:true,.origin:MTKTextureLoader.Origin.topLeft]
         let source=try String(contentsOf:root.appendingPathComponent("Arena.metal"),encoding:.utf8)
-        let lib=try device.makeLibrary(source:source,options:nil)
+        let graphic=try? loader.newTexture(URL:root.appendingPathComponent("CueAtelier.png"),options:options)
+        self.atelier=graphic
+        let flags=graphic==nil ? "":"#define BAIZE_ATELIER 1\n"
+        let lib=try device.makeLibrary(source:flags+source,options:nil)
         let samples = device.supportsTextureSampleCount(4) ? 4:1
         self.samples=samples
-        func render(_ v:String,_ f:String,_ msaa:Bool=true)throws->MTLRenderPipelineState {
+        func render(_ v:String,_ f:String,_ msaa:Bool=true,blend:Bool=false)throws->MTLRenderPipelineState {
             let desc=MTLRenderPipelineDescriptor()
             desc.label=f;desc.vertexFunction=lib.makeFunction(name:v);desc.fragmentFunction=lib.makeFunction(name:f)
             desc.colorAttachments[0].pixelFormat = .bgra8Unorm
+            if blend,let colour=desc.colorAttachments[0] {
+                colour.isBlendingEnabled=true
+                colour.sourceRGBBlendFactor = .sourceAlpha
+                colour.destinationRGBBlendFactor = .oneMinusSourceAlpha
+                // Scene alpha retains the lens blur mask for the resolve pass.
+                colour.sourceAlphaBlendFactor = .zero
+                colour.destinationAlphaBlendFactor = .one
+            }
             desc.rasterSampleCount=msaa ? samples:1
             if msaa {desc.depthAttachmentPixelFormat = .depth32Float}
             return try device.makeRenderPipelineState(descriptor:desc)
         }
         self.mesh=try render("meshVS","shade")
+        self.lacquer=try render("meshVS","cueShade",blend:true)
+        self.whiteReveal=try render("meshVS","hiddenWhite",blend:true)
         self.background=try render("flatVS","backdrop")
         self.resolve=try render("flatVS","resolve",false)
         let depth=MTLDepthStencilDescriptor()
         depth.isDepthWriteEnabled=true;depth.depthCompareFunction = .less
         guard let test=device.makeDepthStencilState(descriptor:depth) else {throw GameError("无法建立深度缓冲。")}
         self.depthTest=test
-        let loader = MTKTextureLoader(device:device)
-        let options: [MTKTextureLoader.Option:Any]=[.SRGB:false,.generateMipmaps:true,.origin:MTKTextureLoader.Origin.topLeft]
+        depth.isDepthWriteEnabled=false;depth.depthCompareFunction = .greater
+        guard let behind=device.makeDepthStencilState(descriptor:depth) else {throw GameError("无法建立白球遮挡缓冲。")}
+        self.behindSurface=behind
         self.seats=try loader.newTexture(URL:root.appendingPathComponent("Arena.png"),options:options)
         self.branding=try loader.newTexture(cgImage:Arena.brand(),options:options)
         self.table=try ObjectBuffer(.scene(),device)
@@ -92,14 +109,19 @@ final class Arena {
     @discardableResult
     func draw(_ target:MTLTexture, lens:Lens, balls:[Ball], pose:CuePose?, drops:[Int:P3] = [:], orientation:simd_quatd? = nil, cueBalls:[Ball]? = nil, drawable:CAMetalDrawable? = nil, completion:(() -> Void)? = nil)->MTLCommandBuffer? {
         guard attachments(target.width,target.height),let depth,let scene,
-              let cmd=queue.makeCommandBuffer(), balls.count==22 else {return nil}
+              let cmd=queue.makeCommandBuffer(), (22...23).contains(balls.count) else {return nil}
         var data=lens.uniforms
-        data += pose?.basis(cueBalls ?? balls) ?? Array(repeating:.zero,count:4)
+        let basis=pose?.basis(cueBalls ?? balls,lens:lens) ?? Array(repeating:.zero,count:4)
+        data += basis
+        data += pose.flatMap{CueFlex($0,basis:basis)}?.stations ?? CueFlex.resting
         for (i,p) in Table.pockets.enumerated() {data.append(F4(Float(p.x),Float(p.y),Float(Table.pocketRadius(i)),0))}
         for b in balls {
             let p = drops[b.id] ?? xyz(b.p,Table.r)
             data.append(F4(F3(p),(b.on || drops[b.id] != nil) ? 1:0))
         }
+        // Metal has a fixed 23-slot layout. Pad the unused gold-ball slot
+        // before the spin basis so the marked white works in every discipline.
+        for _ in balls.count..<23 {data.append(.zero)}
         let q=orientation ?? simd_quatd(angle:0,axis:P3(0,0,1))
         for axis in [P3(1,0,0),P3(0,1,0),P3(0,0,1)] {
             data.append(F4(F3(q.act(axis)),orientation != nil ? 1:0))
@@ -122,8 +144,20 @@ final class Arena {
         encoder.setRenderPipelineState(mesh)
         encoder.setDepthStencilState(depthTest)
         table.draw(encoder)
-        ball.draw(encoder,instances:22)
-        if pose != nil {cue.draw(encoder)}
+        ball.draw(encoder,instances:balls.count)
+        if lens.addressElevation != nil,let pose,pose.impactTime==nil,balls[0].on,drops[0] == nil {
+            // Only pixels of the white hidden by a rear rail or ball. All
+            // object balls in front keep their normal depth ordering.
+            encoder.setRenderPipelineState(whiteReveal)
+            encoder.setDepthStencilState(behindSurface)
+            ball.draw(encoder)
+            encoder.setDepthStencilState(depthTest)
+        }
+        if pose != nil {
+            if let atelier {encoder.setFragmentTexture(atelier,index:3)}
+            encoder.setRenderPipelineState(lacquer)
+            cue.draw(encoder)
+        }
         encoder.endEncoding()
         let out=MTLRenderPassDescriptor()
         out.colorAttachments[0].texture=target

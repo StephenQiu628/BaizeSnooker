@@ -123,10 +123,10 @@ struct Opponent {
     /// Expose the objective taken *before* delivery for audit, never inferred
     /// retrospectively from a successful snooker.
     static func decision(frame: Frame, skill: Double, style: Style, seed: UInt64,
-                     profile: PlayerProfile? = nil)
+                     profile: PlayerProfile? = nil, secondsLeft: Double? = nil)
         -> (plan: Plan, seeksCover: Bool, insight: MasterPlan?) {
         var player = Player(skill: clamp(skill, 0, 1), style: style, random: Dice(state: seed), profile: profile)
-        let plan = player.choose(frame)
+        let plan = player.choose(frame, secondsLeft:secondsLeft)
         return (plan, player.seeksCover, player.insight)
     }
 
@@ -146,7 +146,12 @@ struct Opponent {
     }
 
     static func banks(balls: [Ball], target: Int) -> [Plan] {
-        suggestions(Field(balls: balls, target: target), bank: true)
+        let field = Field(balls: balls, target: target)
+        let plans = suggestions(field,bank:true)
+        if target == 8 && plans.isEmpty, let bank = Player.goldenDouble(field,proofOnly:true) {
+            return [bank]
+        }
+        return plans
     }
 
     private static func suggestions(_ field: Field, bank: Bool) -> [Plan] {
@@ -228,6 +233,7 @@ private struct Line {
     let aperture: Double
     let bankFactor: Double
     let demands: Demands
+    var frozenDirection: V?
 
     var tolerance: Double {
         // Lateral error at first contact is magnified over the object ball's
@@ -264,7 +270,28 @@ private struct Line {
     }
 
     func stroke(speed: Double, top: Double) -> Plan {
-        let shot = Shot(yaw: aimingYaw, power: Shot.power(forSpeed: speed), spin: V(0,top))
+        var shot = Shot(yaw: aimingYaw, power: Shot.power(forSpeed: speed), spin: V(0,top))
+        if let direction = frozenDirection {
+            // A ball frozen to the bottom rail has no free space behind
+            // the ideal ghost. Use running side to cancel throw on impact.
+            // The cue still has to reach the contact at the requested speed.
+            let speed = shot.speed
+            let slide = speed*(1-Physics.tipFactor*top)/(3.5*Physics.slideDecel)
+            let rolling = speed-Physics.slideDecel*slide
+            let remaining = cueRun - slide*(speed+rolling)*0.5
+            let arrival:Double, time:Double
+            if remaining <= 0 {
+                arrival = sqrt(max(0,speed*speed-2*Physics.slideDecel*cueRun))
+                time = (speed-arrival)/Physics.slideDecel
+            } else {
+                arrival = sqrt(max(0,rolling*rolling-2*Physics.rollDecel*remaining))
+                time = slide+(rolling-arrival)/Physics.rollDecel
+            }
+            let targetSide = -shot.direction.dot(direction.perp)*arrival
+            let side = (abs(targetSide)+Physics.sideDecel*time)/(Physics.tipFactor*speed)
+            shot.spin.x = copysign(min(sqrt(max(0,1-top*top)),side),targetSide)
+            shot.yaw += 0.012*shot.spin.x
+        }
         return Plan(shot: shot, ball: id, pocket: pocket, tactic: tactic)
     }
 }
@@ -275,23 +302,28 @@ private struct Field {
     let cue: V
     let live: [Ball]
     let legal: [Ball]
+    let shootout: Bool
+    let fromHand: Bool
 
-    init(balls: [Ball], target: Int) {
+    init(balls: [Ball], target: Int, shootout: Bool = false, fromHand: Bool = false) {
         self.balls = balls
         self.target = target
+        self.shootout = shootout
+        self.fromHand = fromHand
         self.cue = balls.first(where: { $0.id == 0 })?.p ?? Table.cue
         self.live = balls.filter { $0.on && $0.id != 0 }
-        self.legal = live.filter { target == 0 ? $0.value > 1 : $0.value == target }
+        self.legal = live.filter { Table.isOn($0.id, target:target) }
     }
 
     private static let initial = Table.rack()
     var opening: Bool {
-        target == 1 && legal.count == 15 && legal.allSatisfy {
+        !fromHand && target == 1 && legal.count == 15 && legal.allSatisfy {
             ($0.p - Field.initial[$0.id].p).len2 < 1e-10
         }
     }
 
     func legalStroke(_ report: StrokeReport, _ plan: Plan) -> Bool {
+        if shootout && report.potted.isEmpty && report.rails.isEmpty { return false }
         let on = target == 0 ? Table.value(plan.ball) : target
         return !report.first.isEmpty && report.first.allSatisfy { Table.value($0) == on }
             && report.potted.allSatisfy { Table.value($0) == on }
@@ -368,13 +400,15 @@ private struct Field {
     func line(_ object: Ball, _ pocket: Int, _ aim: V, _ width: Double,
               bank: V? = nil, bankSpeed: Double? = nil) -> Line? {
         let point = object.p
-        let waypoint = bank ?? aim
+        let frozen = object.id == Table.goldID && bank == nil && pocket < 2 &&
+            abs(point.y-Table.spot(8).y) < 1e-5
+        let waypoint = frozen ? V(aim.x,point.y) : (bank ?? aim)
         let outgoing = (waypoint - point).unit
         let initial = (point - cue).unit.dot(outgoing)
-        guard initial > 0.30 else { return nil }
+        guard initial > (frozen ? 0.18 : 0.30) else { return nil }
         guard clear(point, waypoint, skipping: object.id, gap: -0.00001) else { return nil }
         var normal = outgoing
-        for _ in 0..<5 {
+        for _ in 0..<(frozen ? 0 : 5) {
             let incident = (point - normal * Table.d - cue).unit
             let jn = (1 + Physics.ballRestitution) * 0.5 * incident.dot(normal)
             if jn < 0.24 { return nil }
@@ -384,7 +418,7 @@ private struct Field {
         let ghost = point - normal * Table.d
         let travel = ghost - cue
         let cut = travel.unit.dot(normal)
-        guard cut > 0.34, travel.len > 0.0001,
+        guard cut > (frozen ? 0.18 : 0.34), travel.len > 0.0001,
               abs(ghost.x) <= Table.w - Table.r + 0.001,
               abs(ghost.y) <= Table.l - Table.r + 0.001,
               clear(cue, ghost, skipping: object.id, gap: 0.00004)
@@ -419,7 +453,8 @@ private struct Field {
                               negative: negative, positive: positive, spottedBlue: blue, clearing: target >= 2,
                               runningRail: kind == .direct && parallel > 0.977 && rail > 0.36)
         let result = Line(id: object.id, pocket: pocket, tactic: kind, bearing: travel.yaw, cueRun: travel.len,
-                          objectRun: run, cosine: cut, aperture: width, bankFactor: factor, demands: demands)
+                          objectRun: run, cosine: cut, aperture: width, bankFactor: factor, demands: demands,
+                          frozenDirection: frozen ? outgoing : nil)
         return result.plan().shot.power < 0.999 ? result : nil
     }
 
@@ -500,6 +535,10 @@ private struct Field {
             for i in Table.pockets.indices {
                 let centre = Table.pockets[i]
                 if !banking {
+                    if object.id == Table.goldID && i < 2 && abs(start.y-Table.spot(8).y) < 1e-5 {
+                        if let lane = line(object,i,V(centre.x,start.y),0.014) { result.append(lane) }
+                        continue
+                    }
                     guard (start - cue).dot(centre - start) > 0 || (centre - start).len < 0.13,
                           let mouth = Field.mouth(from: start, pocket: i),
                           let lane = line(object, i, mouth.aim, mouth.width) else { continue }
@@ -532,6 +571,8 @@ private struct Player {
     var random: Dice
     private var needsSnookers = false
     private var protectingLead = false
+    private var lateDeficit = 0
+    private var timePressure = 0.0
     var continuing = false
     private(set) var seeksCover = false
     private var selected: Line?
@@ -633,6 +674,11 @@ private struct Player {
         let reds = sim.balls.contains { $0.on && $0.value == 1 }
         var balls = sim.balls
         var next = 0
+        if balls.indices.contains(Table.goldID) &&
+           ((field.target == 0 && sim.report.potted.first != 21) ||
+            (field.target == 1 && sim.report.potted.count > 1)) {
+            balls[Table.goldID].on = false
+        }
         if field.target == 0 {
             next = reds ? 1 : 2
             if let first = sim.report.potted.first, balls.indices.contains(first) {
@@ -641,7 +687,8 @@ private struct Player {
                 balls = state.balls
             }
         } else if field.target > 1 {
-            if field.target == 7 { return nil }
+            if field.target == 8 || (field.target == 7 &&
+                !(balls.indices.contains(Table.goldID) && balls[Table.goldID].on)) { return nil }
             next = field.target + 1
         }
         return Field(balls: balls, target: next)
@@ -790,6 +837,12 @@ private struct Player {
             doubleChance += 0.12 * profile.doubles
             if profile.doubles > 0.50 && !lines.contains(where: { chance($0) > 0.60 }) { lookForDouble = true }
         }
+        let ontoGold = field.target == 7 && field.live.contains { $0.id == Table.goldID }
+        let mustScore = (lateDeficit > 0 && timePressure >= 0.70) || ontoGold
+        if mustScore && !lines.contains(where: { chance($0) > 0.45 }) {
+            lookForDouble = true
+            doubleChance = 1
+        }
         if lookForDouble && random.uniform() < doubleChance {
             lines += field.lines(banking: true)
         }
@@ -802,9 +855,16 @@ private struct Player {
         for lane in lines {
             let odds = chance(lane)
             let bias = preference(lane)
-            if odds + 0.5 * bias < max(0.01, threshold) { continue }
+            if !mustScore && odds + 0.5 * bias < max(0.01, threshold) { continue }
             let reward = field.target == 0 ? Double(Table.value(lane.id)) / 7 : 0
             var urgency = (0.12 + skill * 0.10) * reward + 0.075 * lane.cosine
+            if field.target == 0 && lateDeficit > 0 && timePressure > 0 {
+                // A cheap colour that leaves the striker behind may cost
+                // the match. A tie at least earns a sudden-death attempt.
+                let points = Table.value(lane.id)
+                let bonus = points > lateDeficit ? 1.65 : (points == lateDeficit ? 1.18 : 0)
+                urgency += timePressure * (bonus + 0.20 * reward)
+            }
             if let profile { urgency += 0.16 * profile.black * reward }
             let judgment = random.normal() * (0.075 - 0.056 * skill)
             let cost = 0.035 * lane.cueRun + 0.014 * lane.objectRun
@@ -830,7 +890,7 @@ private struct Player {
         if candidates.isEmpty { return nil }
         candidates.sort { $0.1 > $1.1 }
 
-        let ordered = field.target >= 2 && field.target < 7
+        let ordered = field.target >= 2 && (field.target < 7 || ontoGold)
         let toColours = field.target == 0 && !field.live.contains { $0.value == 1 }
         let clearance = ordered || toColours
         var weight = clearance ? 0.42 + 0.19 * skill : 0.045 + skill * 0.25 + (style == .position ? 0.11 : 0)
@@ -838,6 +898,7 @@ private struct Player {
         if let visit {
             weight = clearance ? 0.60 : 0.32 + 0.22 * visit.quality + 0.10 * (profile?.position ?? 0)
         }
+        if timePressure > 0 { weight *= 1 - 0.91*timePressure }
         let clusters = visit == nil || clearance ? [] : field.clusteredReds
         let count = min(candidates.count, planningDepth + 1)
         var future = self
@@ -846,7 +907,15 @@ private struct Player {
         var current = -Double.infinity
         for (lane, priority) in candidates.prefix(count) {
             if priority + weight * (visit == nil ? 1.25 : 1.65) < current { break }
-            for plan in paces(lane,clearance:clearance) {
+            var options = paces(lane,clearance:clearance)
+            if ontoGold {
+                // Leave the cue along the bottom rail for a straight gold
+                // rather than parking beside the black as in a normal frame.
+                for pace in [3.85,4.30,4.80,5.25,5.75] {
+                    options += [lane.stroke(speed:pace,top:-0.80),lane.stroke(speed:pace,top:0.50)]
+                }
+            }
+            for plan in options {
                 var sim = Physics(balls: field.balls, shot: plan.shot)
                 sim.finish()
                 guard field.verifiedPot(sim.report, plan) else { continue }
@@ -1209,7 +1278,7 @@ private struct Player {
     /// No table change is made to the caller until it commits the plan.
     private mutating func positionWhite(_ frame: inout Frame) {
         let current = Field(balls: frame.balls, target: frame.target)
-        if current.opening {
+        if current.opening && !frame.handAnywhere {
             let sign = random.uniform() < 0.5 ? 1.0 : -1.0
             frame.place(V(sign * Table.cue.x, Table.cue.y))
             return
@@ -1220,6 +1289,26 @@ private struct Player {
             let a = Double(i) * .pi / Double(steps)
             for radius in [0.137, 0.284] {
                 options.append(V(radius * cos(a), Table.baulk - radius * sin(a)))
+            }
+        }
+        if frame.handAnywhere {
+            // Start behind a clear pot. A small angle gives the player a
+            // choice of stun or follow for the next ball after this one.
+            var approaches: [(distance:Double, centre:V, axis:V)] = []
+            for ball in current.legal {
+                for pocket in Table.pockets {
+                    let axis = ball.p - pocket
+                    guard current.clear(ball.p,pocket,skipping:ball.id) else { continue }
+                    approaches.append((axis.len,ball.p,axis.unit))
+                }
+            }
+            for (_, centre, axis) in approaches.sorted(by: { $0.distance < $1.distance }).prefix(10) {
+                let line: V = centre + axis*0.32
+                let offset: V = axis.perp*0.10
+                options.append(centre + axis*0.36)
+                options.append(centre + axis*0.16)
+                options.append(line + offset)
+                options.append(line - offset)
             }
         }
         var bestPoint = current.cue, bestScore = -Double.infinity
@@ -1286,17 +1375,90 @@ private struct Player {
         return best?.1
     }
 
-    mutating func choose(_ original: Frame) -> Plan {
+    /// With just one attempt, a speculative pot beats a safety. Evaluate
+    /// nominal shots at the real table, then deliver once with normal error.
+    private mutating func finishAttempt(_ field: Field) -> Plan {
+        let gold = field.target == 8
+        var lines = field.lines(banking:false)
+        if gold { lines += field.lines(banking:true) }
+        lines.sort { chance($0)+preference($0) > chance($1)+preference($1) }
+        var choice: Plan?
+        for lane in lines {
+            let options = [lane.plan(), lane.plan(top:0.25,terminal:0.85),
+                           lane.plan(top:-0.35,terminal:0.52), lane.plan(top:0,terminal:1.22)]
+            for plan in options {
+                var sim = Physics(balls:field.balls,shot:plan.shot)
+                sim.finish()
+                guard field.verifiedPot(sim.report,plan), gold || sim.report.directBlue else { continue }
+                selected = lane
+                choice = plan
+                break
+            }
+            if choice != nil { break }
+        }
+        if choice == nil && gold { choice = Self.goldenDouble(field,proofOnly:false) }
+        if choice == nil, let lane = lines.first {
+            selected = lane
+            choice = lane.plan()
+        }
+        let id = gold ? Table.goldID : 19
+        let pocket = field.cue.x > 0 ? 4 : 5
+        let point = field.balls[id].p
+        let ghost = point-(Table.pockets[pocket]-point).unit*Table.d
+        let plan = choice ?? Plan(shot:Shot(yaw:(ghost-field.cue).yaw,power:0.56),
+                                  ball:id,pocket:pocket,tactic:.direct)
+        // Even a neutral player can demonstrate the intended single-ball
+        // route in practice, independently of their actual cue error.
+        insight = MasterPlan(intended:plan,reason:.straight,goal:gold ? .maximum : .frame,
+                             difficulty:(selected.map(chance) ?? 0) > 0.56 ? 1 : 2)
+        return deliver(plan,on:field)
+    }
+
+    /// When the gold is frozen to the short rail and the cue is near
+    /// the centre line, the direct cut is impossible. Test crossing doubles
+    /// into the far corner. Keep the called pocket even on the actual miss.
+    static func goldenDouble(_ field: Field, proofOnly: Bool) -> Plan? {
+        guard field.balls.indices.contains(Table.goldID), field.balls[Table.goldID].on else { return nil }
+        let point = field.balls[Table.goldID].p
+        guard abs(point.y-Table.spot(8).y) < 0.01 else { return nil }
+        let sign = field.cue.x > point.x ? -1.0 : 1.0
+        let pocket = sign < 0 ? 5 : 4
+        var fallback: Plan?
+        for offset in 0...18 {
+            let angle = 0.81 + (offset % 2 == 0 ? 1 : -1) * 0.009 * Double((offset+1)/2)
+            let normal = V(sign*cos(angle), -sin(angle))
+            let approach = point-normal*Table.d-field.cue
+            let cut = approach.unit.dot(normal)
+            guard cut > 0.5 else { continue }
+            let speed = min(6.0,3.8/cut)
+            let shot = Shot(yaw:approach.yaw,power:Shot.power(forSpeed:speed))
+            let plan = Plan(shot:shot,ball:Table.goldID,pocket:pocket,tactic:.bank)
+            var sim = Physics(balls:field.balls,shot:shot)
+            sim.finish()
+            if field.verifiedPot(sim.report,plan) { return plan }
+            if fallback == nil && field.legalStroke(sim.report,plan) { fallback = plan }
+        }
+        return proofOnly ? nil : fallback
+    }
+
+    mutating func choose(_ original: Frame, secondsLeft: Double? = nil) -> Plan {
         prepare(original)
+        if original.special == .shootout, !original.blueDecider, let secondsLeft {
+            lateDeficit = original.scores[1-original.turn]-original.scores[original.turn]
+            timePressure = clamp((26-secondsLeft)/20,0,1)
+        }
         var frame = original
         if frame.inHand { positionWhite(&frame) }
-        let field = Field(balls: frame.balls, target: frame.target)
+        let field = Field(balls: frame.balls, target: frame.target,
+                          shootout:frame.special == .shootout, fromHand:frame.handAnywhere)
         // Keep the last red or a colour as a snookering ball. Finish the
         // colour after a red first so the remaining points are not wasted.
         needsSnookers = frame.target != 0 && field.live.count > 1 && frame.snookersNeeded(by:frame.turn,usingFreeBall:false)>0
         protectingLead = frame.snookersNeeded(by:1-frame.turn)>0
         var pick: Plan
-        if frame.freeBallAvailable, let free = freeBallAttack(frame, field) {
+        if frame.blueDecider || frame.target == 8 {
+            pick = finishAttempt(field)
+        } else if frame.freeBallAvailable, let free = freeBallAttack(frame, field) {
             pick = deliver(free, on: field)
         } else if let away = playAway(frame, field) {
             if visit != nil { insight = MasterPlan(intended:away, reason:.touching) }
@@ -1318,7 +1480,10 @@ private struct Player {
         var pick: Plan
         if !field.opening, !needsSnookers, let offensive = attack(field) { pick = offensive }
         else { pick = defend(field) }
-        if let visit, pick.pocket != nil { pick = compareSafety(pick,field,visit) }
+        if let visit, pick.pocket != nil,
+           !(field.target == 7 && field.live.contains { $0.id == Table.goldID }) {
+            pick = compareSafety(pick,field,visit)
+        }
         return deliver(pick, on: field)
     }
 
@@ -1569,6 +1734,7 @@ private extension Player {
     /// specialist can take one on if their defensive alternative is worse.
     mutating func compareSafety(_ p: Plan, _ field: Field, _ visit: BreakStrategy) -> Plan {
         guard let lane = selected, let profile, let attack = insight else { return p }
+        if lateDeficit > 0 && timePressure >= 0.70 { return p }
         let odds = chance(lane)
         guard odds < 0.81 || attack.next == nil && field.target < 2 && odds < 0.91 else { return p }
         var other = self
@@ -1598,6 +1764,7 @@ private extension Player {
         if protectingLead && !continuing { threshold += 0.10 }
         if visit.settled && continuing { threshold -= 0.14 }
         if visit.margin < -visit.left/2 { threshold -= 0.045 }
+        if timePressure > 0 { threshold += (lateDeficit < 0 ? 0.27 : -0.22)*timePressure }
         threshold += random.normal() * (0.072 - 0.028 * skill)
         if odds >= clamp(threshold,0.08,0.76) {
             insight?.alternative = safe

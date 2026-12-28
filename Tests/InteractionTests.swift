@@ -9,6 +9,8 @@ import AppKit
         app.setActivationPolicy(.prohibited)
         let root=URL(fileURLWithPath:"Resources")
         try AudioMixTests.run(root:root)
+        try TourControls.run(root:root)
+        try LagControls.run(root:root)
         let folder=URL(fileURLWithPath:NSTemporaryDirectory(),isDirectory:true)
             .appendingPathComponent("baize-controls-"+UUID().uuidString,isDirectory:true)
         defer {try? FileManager.default.removeItem(at:folder)}
@@ -66,24 +68,27 @@ import AppKit
             key(36)
         }
 
-        // Sight over the shaft when it has to clear a cushion or a ball.
-        // The camera must keep the centre line and must not alter the stroke.
+        // The rear rail or an obstructing ball must raise the cue, never the camera.
         var railTable=[Ball(0,V(0,-Table.l+Table.r+0.008))]
         let pose=CuePose(shot:Shot(),withdrawal:0.021)
-        for offset in [0.008,0.030,0.075,0.13,0.36] {
+        for offset in [0.0,0.008,0.030,0.075,0.13,0.36] {
             railTable[0].p.y = -Table.l+Table.r+offset
             let lens=pose.address(railTable,elevation:0.209,zoom:1,aspect:1.60)
-            let shaft=pose.basis(railTable)
+            let low=pose.address(railTable,elevation:0.185,zoom:1,aspect:1.60)
+            let shaft=pose.basis(railTable,lens:lens)
             let sample=shaft[0]+shaft[1]*0.28
             let shaftPixel=lens.project(P3(Double(sample.x),Double(sample.y),Double(sample.z)))!
             let white=lens.project(xyz(railTable[0].p,Table.r))!
-            check(shaftPixel.y>white.y && abs(white.x-0.5)<1e-9,"unobstructed centre line")
-            check((lens.unproject(white)!-railTable[0].p).len<1e-9,"picking follows raised camera")
+            check(low.eye.z<lens.eye.z && abs(white.x-0.5)<1e-9,"can lower the camera behind a rail")
+            check(shaftPixel.y>white.y || shaft[1].w==0,"raised shaft fades out of the sightline")
+            check((lens.unproject(white)!-railTable[0].p).len<1e-9,"picking follows the eye")
         }
         let open=pose.address([Ball(0,.zero)],elevation:0.209,zoom:1,aspect:1.6)
-        let behind=pose.address([Ball(0,.zero),Ball(1,V(0,-Table.d-0.006))],elevation:0.209,zoom:1,aspect:1.6)
+        let rearObstruction=[Ball(0,.zero),Ball(1,V(0,-Table.d-0.006))]
+        let behind=pose.address(rearObstruction,elevation:0.209,zoom:1,aspect:1.6)
+        let elevatedShaft=pose.basis(rearObstruction,lens:behind)
         check(open.eye==Lens.address(.zero,yaw:0,elevation:0.209,zoom:1,aspect:1.6).eye &&
-              behind.eye.z>open.eye.z,"preserve normal height and clear a ball behind the cue")
+              behind.eye==open.eye && elevatedShaft[1].z>0.4 && elevatedShaft[1].w==0,"bridge over the ball without moving the eye")
         let oldSettings=Data(#"{"guides":2,"lastGuide":2,"minimap":true,"automaticCut":true,"soundLevel":0.55,"speedAI":1.75,"sensitivity":1,"markedWhite":true,"elevation":0.293}"#.utf8)
         let legacy=try JSONDecoder().decode(Options.self,from:oldSettings)
         check(legacy.raisesOnDownDrag && g.settings.raisesOnDownDrag,"legacy and new default pitch")

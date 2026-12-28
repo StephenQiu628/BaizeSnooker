@@ -1,7 +1,7 @@
 import Foundation
 
 enum GameMode:String,Codable {
-    case practice, ranking, ladder, world, exhibition
+    case practice, ranking, ladder, world, exhibition, circuit
     var title:String {
         switch self {
         case .practice:return "单人练习"
@@ -9,6 +9,7 @@ enum GameMode:String,Codable {
         case .ladder:return "资格挑战"
         case .world:return "世界锦标赛"
         case .exhibition:return "名将约战"
+        case .circuit:return "职业赛季"
         }
     }
 }
@@ -97,7 +98,7 @@ enum Tour {
         case .ladder: return qualifyingNames[stage]
         case .ranking: return ["海港公开赛","山城经典赛","河畔杯","金叶公开赛","滨海挑战赛","天际杯"][stage%6]
         case .practice:return "练习场"
-        case .exhibition:return mode.title
+        case .exhibition,.circuit:return mode.title
         }
     }
 }
@@ -236,6 +237,9 @@ struct MatchStats:Codable {
     var scores=0
     var fouls=0
     var centuries=0
+    // A golden break is one century, one completed 147 and one conversion.
+    var maximums:Int?
+    var golds:Int?
     var safetyCount=0
     var middleCount=0
     var bankCount=0
@@ -244,6 +248,12 @@ struct MatchStats:Codable {
         if h.ruling.points>0 {scores+=1}
         if h.ruling.penalty>0 {fouls+=1}
         if h.frame.run<100 && h.frame.run+h.ruling.points>=100 {centuries+=1}
+        if h.frame.target==7 && h.frame.maximumLive && h.frame.run==140 && h.ruling.points==7 {
+            maximums=(maximums ?? 0)+1
+        }
+        if h.frame.target==8 && h.frame.goldOn && h.frame.run==147 && h.ruling.points==20 {
+            golds=(golds ?? 0)+1
+        }
         if h.stroke.tactic == .safety {safetyCount+=1}
         if h.stroke.tactic == .middle {middleCount+=1}
         if h.stroke.tactic == .bank {bankCount+=1}
@@ -272,6 +282,16 @@ final class Match:Codable {
     var savedCamera:Camera?
     var recorded=false
     var frameCounted:Bool?
+    var eventIndex:Int?
+    var clock:ShootClock?
+    var contest:OpeningLag?
+    var lagWinner:Int?
+    var blueStarter:Int?
+    var unlocked:[String]?
+    var canConcede:Bool {
+        !isPractice && !done && frame.winner==nil &&
+        (mode != .circuit || shotSerial>0 || frames != [0,0] || pending != nil)
+    }
     var ratingDelta=0
     var seed:UInt64
     var drill:Drill?
@@ -287,18 +307,22 @@ final class Match:Codable {
     var requestedByCPU:Bool?
     var isPractice:Bool { mode == .practice }
     var done:Bool {frames.max()! > bestOf/2}
-    var label:String {drill?.title ?? Tour.stage(mode,stage)}
+    var label:String {
+        if let event {return event.title+" · "+event.roundName(stage)}
+        return drill?.title ?? Tour.stage(mode,stage)
+    }
     var frameIndex:Int {frames[0]+frames[1]+(frame.winner == nil ? 1:0)}
     var cpuTurn:Bool {!isPractice && frame.turn==1 && frame.winner == nil}
     var sequence:UInt64 {seed &+ UInt64(shotSerial) &* 0x9E3779B97F4A7C15}
     init(_ mode:GameMode, _ rival:Rival, _ stage:Int, _ bestOf:Int=1,
-         drill:Drill?=nil,seed:UInt64 = UInt64.random(in:1...UInt64.max),roundSkill:Double?=nil) {
+         drill:Drill?=nil,seed:UInt64 = UInt64.random(in:1...UInt64.max),roundSkill:Double?=nil,eventIndex:Int?=nil) {
         self.mode=mode;self.rival=rival;self.stage=stage;self.bestOf=bestOf
-        self.seed=seed;self.drill=drill;self.roundSkill=roundSkill
+        self.seed=seed;self.drill=drill;self.roundSkill=roundSkill;self.eventIndex=eventIndex
         frame=Frame(seed:seed)
         resetTable()
     }
     func resetTable() {
+        contest=nil;lagWinner=nil;blueStarter=nil;unlocked=nil
         frameCounted=false;draftColor=nil;draftFree=nil;draftTarget=nil;requestedByCPU=nil
         studies=nil
         memo=nil;pending=nil;draft=nil;lastGrade=nil;drillShots=0;offeredReplay=false
@@ -310,7 +334,8 @@ final class Match:Codable {
             frame=drill.layout(seed:seed)
             drillStart=frame
         } else {
-            frame=Frame(first:(frames[0]+frames[1])%2,seed:sequence)
+            frame=Frame(first:(frames[0]+frames[1])%2,seed:sequence,special:event?.rule.special)
+            clock=frame.special == .shootout ? ShootClock():nil
             if mode == .ladder {
                 if stage==0 {
                     for i in 1...15 {frame.balls[i].on=false}
@@ -332,6 +357,10 @@ final class Match:Codable {
         let before=frame
         var ruling=frame.apply(result.report,balls:result.balls,nominated:stroke.nominated,
                                freeBall:stroke.freeBall,direction:stroke.shot.direction)
+        if !before.blueDecider,let elapsed=clock?.roll(result.report.time),elapsed,frame.winner==nil,!frame.blueDecider {
+            let end=frame.finishClock()
+            ruling.message += " · "+end.message
+        }
         let history=History(frame:before,stroke:stroke,ruling:ruling,report:result.report)
         if let drill {
             drillShots+=1
@@ -350,7 +379,7 @@ final class Match:Codable {
         // Stronger opponents may put the striker back in after a called
         // miss. The referee alone determines if replacement is permitted.
         requestedByCPU=false
-        if !isPractice && before.turn==0 && frame.winner==nil && ruling.penalty>0 && rival.skill>=0.43 {
+        if !isPractice && clock==nil && before.turn==0 && frame.winner==nil && ruling.penalty>0 && rival.skill>=0.43 {
             if ruling.miss && !frame.freeBallAvailable && !Opponent.simplePot(frame) &&
                frame.requestReplay(from:before,restore:true) {
                 requestedByCPU=true
@@ -375,7 +404,7 @@ final class Match:Codable {
             draft=stroke.shot
             draftColor=stroke.nominated
         }
-        offeredReplay = !isPractice && frame.winner==nil && frame.blackChoice==nil && ruling.penalty>0 && before.turn==1
+        offeredReplay = !isPractice && clock==nil && frame.winner==nil && frame.blackChoice==nil && ruling.penalty>0 && before.turn==1
         if frame.winner != nil {finishFrame()}
     }
     func askAgain(restore:Bool) -> Bool {

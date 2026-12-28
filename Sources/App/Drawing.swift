@@ -11,7 +11,7 @@ enum Ink {
     static let stage=NSColor.rgb(0x07131d), deep=NSColor.rgb(0x040e15), panel=NSColor.rgb(0x0c202b)
     static let gold=NSColor.rgb(0xeac78a), lit=NSColor.rgb(0xffe0a4), line=NSColor.rgb(0xc3d8df,0.16)
     static let green=NSColor.rgb(0x8de0ad),warn=NSColor.rgb(0xffad92)
-    static let balls=[0xfffae8,0xe61c32,0xffce22,0x009558,0xa04d20,0x2477e5,0xff839e,0x10111b].map{NSColor.rgb($0)}
+    static let balls=[0xfffae8,0xe61c32,0xffce22,0x009558,0xa04d20,0x2477e5,0xff839e,0x10111b,0xffb631].map{NSColor.rgb($0)}
 }
 enum Letter {
     case regular,medium,semibold,bold,serif,brand,number,smallcaps
@@ -188,6 +188,9 @@ final class Overlay:NSView {
         zones.removeAll(keepingCapacity:true)
         switch game.page {
         case .home:home()
+        case .circuit:tourHub()
+        case .cueRoom:cueRoom()
+        case .lag:lagPanel()
         case .practice:lessons()
         case .ranking:rankLobby()
         case .road:journey()

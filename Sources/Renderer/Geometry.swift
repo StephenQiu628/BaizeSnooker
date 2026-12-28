@@ -143,11 +143,18 @@ struct Mesh {
             [1.09,0.0121,12],[1.095,0.0121,10],[1.12,0.0121,12],
             [1.38,0.0147,12],[1.395,0.0147,10],[1.43,0.015,12],[1.443,0.012,12],[1.444,0,12]]
         for j in 1..<sections.count {
-            m.grid(36,1) { i,k in
-                let theta = Double(i)*2*Double.pi/36
-                let p = sections[j+k-1]
-                let d = V.dir(theta)
-                return Vertex(xyz(d*p[1],p[0]),xyz(d),sections[j][2],V(theta,p[0]))
+            let a=sections[j-1],b=sections[j]
+            let length=b[0]-a[0],radiusChange=b[1]-a[1]
+            // Sample the taper densely enough to carry a bending wave
+            // through the whole shaft, including the long ash sections.
+            let steps=max(1,Int(ceil(length/0.020)))
+            m.grid(36,steps) { i,k in
+                let theta=Double(i)*2*Double.pi/36
+                let d=V.dir(theta),t=Double(k)/Double(steps)
+                let radius=a[1]+t*radiusChange
+                let z=a[0]+t*length
+                let normal=simd_normalize(xyz(d*length,-radiusChange))
+                return Vertex(xyz(d*radius,z),normal,b[2],V(theta,z))
             }
         }
         return m

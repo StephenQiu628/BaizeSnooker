@@ -41,6 +41,9 @@ struct StrokeReport: Codable, Equatable {
     var rails: [Int] = []           // ball ID for each rail contact
     var time: Double = 0
     var railsBeforeContact: Int?    // nil before the first hit, or in earlier saves
+    /// A blue shootout allows only the curved jaws of the pocket scored.
+    /// nil = no information, -1 = straight cushion or several pockets.
+    var blueJawPocket: Int?
 }
 struct Impact {
     enum Kind { case ball, rail, pocket }
@@ -63,8 +66,13 @@ enum Table {
     static let w = 0.889, l = 1.7845, r = 0.02625, d = 0.0525
     static let baulk = -l + 0.737, arc = 0.292
     static let cue = V(0.152,baulk-0.114)
-    static let names = ["白球","红球","黄球","绿球","棕球","蓝球","粉球","黑球"]
+    static let names = ["白球","红球","黄球","绿球","棕球","蓝球","粉球","黑球","金球"]
+    // The gold's display index is 8. It is never worth 8 in a break or a foul.
+    static let goldID = 22
     static func value(_ id:Int) -> Int { id == 0 ? 0 : max(1,id-14) }
+    static func isOn(_ id:Int, target:Int) -> Bool {
+        target == 0 ? (16...21).contains(id) : value(id) == target
+    }
     static func spot(_ value:Int) -> V {
         switch value {
         case 2: return V(arc,baulk)
@@ -73,6 +81,7 @@ enum Table {
         case 5: return .zero
         case 6: return V(0,l/2)
         case 7: return V(0,l-0.324)
+        case 8: return V(0,-l+r)
         default: return cue
         }
     }

@@ -59,7 +59,7 @@ struct CushionSearch {
     }
 
     private func legal(_ id: Int) -> Bool {
-        on == 0 ? Table.value(id) > 1 : Table.value(id) == on
+        Table.isOn(id,target:on)
     }
 
     private struct Contact {

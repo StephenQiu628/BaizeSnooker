@@ -7,6 +7,10 @@ extension Overlay {
         let i=Int(a.last ?? "") ?? 0
         let g=game
         switch op {
+        case "tour":tourAction(a)
+        case "lag","blue":lagAction(id)
+        case "cueRoom":cueAction(id)
+        case "fit":fittingAction(id)
         case "example":g.openExample()
         case "tactics":g.openTactics()
         case "compare":g.comparePro(i)
@@ -32,7 +36,9 @@ extension Overlay {
             g.journal.save()
             g.refresh(false)
         case "back":
-            if g.page == .help || g.page == .settings {g.journal.save();g.switchPage(g.backTo)}
+            if g.page == .circuit {g.closeTour()}
+            else if g.page == .cueRoom {cueAction("cueRoom.back")}
+            else if g.page == .help || g.page == .settings {g.journal.save();g.switchPage(g.backTo)}
             else if g.page == .standings {g.switchPage(.ranking)}
             else if g.page == .history {g.switchPage(g.lastMenu)}
             else if g.page == .players {g.switchPage(g.playerSource)}
@@ -118,7 +124,7 @@ extension Overlay {
             }
         case "pause":g.pause()
         case "unpause":g.switchPage(.table);g.updateAim()
-        case "surrender":g.switchPage(.warning)
+        case "surrender":if g.active?.canConcede==true {g.switchPage(.warning)}
         case "cancel":g.switchPage(.paused)
         case "concede":g.concede()
         case "camera":
@@ -163,6 +169,7 @@ extension Overlay {
         case "nextRound":
             guard let m=g.active else {break}
             if !m.done {m.resetTable();g.turn();g.remember()}
+            else if m.mode == .circuit {g.exit();g.openTour()}
             else if m.mode == .ranking {g.exit(to:.ranking)}
             else if m.mode == .exhibition {g.begin(g.season.challenge(m.rival.proID ?? g.selectedPro))}
             else if m.frames[0]>m.frames[1] {g.exit(to:.road)}
@@ -207,6 +214,8 @@ extension Overlay {
         let d=p-previous
         prev=p
         switch down {
+        case "lag.power":adjustLag(p)
+        case "cueRoom.strip":focusCue(p)
         case "sound":
             g.settings.soundLevel=clamp((p.x-progressBar.minX)/progressBar.width,0,1)
             g.audio.volume=g.settings.soundLevel
@@ -296,7 +305,7 @@ extension Overlay {
         if action=="_aim" && !dragged && game.displayCamera == .cue && !fine,
            let id=pressedBall,let b=game.frame?.balls[id] { game.aimAt(b.p) }
         if action=="_place" {game.remember()}
-        if action.isEmpty || action.hasPrefix("_") || ["power","map","spin"].contains(action) {return}
+        if action.isEmpty || action.hasPrefix("_") || ["power","map","spin","lag.power","cueRoom.strip"].contains(action) {return}
         if zone(p)==action {
             if action.hasPrefix("pick.") && count>1 {activate(action);activate("train")}
             else {activate(action)}
@@ -367,6 +376,7 @@ extension Overlay {
     func esc() {
         switch game.page {
         case .home:break
+        case .lag:activate("lag.back")
         case .table:
             if game.pull != nil && game.motion == .ready {resetInput()}
             else {game.pause()}
@@ -374,7 +384,9 @@ extension Overlay {
         case .study:activate("studyBack")
         case .warning:activate("cancel")
         case .decision:activate("home")
-        case .frameEnd:activate("home")
+        case .frameEnd:
+            if game.active?.mode == .circuit {game.exit();game.openTour()}
+            else {activate("home")}
         case .drillEnd:activate("lessons")
         default:activate("back")
         }
@@ -395,6 +407,13 @@ extension Overlay {
     func press(_ k:UInt16,fine:Bool=false,number:Int?=nil) {
         if k==53 {esc();return}
         let g=game
+        if g.page == .lag && lagKey(k) {return}
+        if g.onTrial != nil {
+            if k==123 || k==124 {activate(k==123 ? "fit.left":"fit.right");return}
+            if k==8 {activate("fit.next");return}
+            if keyboard.isEmpty && (k==49 || k==36 || k==76) {activate("fit.shoot");return}
+        }
+        if g.onTrial==nil && g.page == .cueRoom && k==49 && keyboard.isEmpty {activate("cueRoom.detail");return}
         if k==17 {
             if g.page == .study {g.closeStudy()} else {g.openStudy()}
             return
@@ -407,6 +426,8 @@ extension Overlay {
             if keyboard.isEmpty && (k==36 || k==76) {g.closeStudy();return}
         }
         if g.page != .table {
+            if g.page == .circuit && (k==123 || k==124) {keyboard="";tourArrow(k==124);return}
+            if g.page == .cueRoom && (k==123 || k==124) {keyboard="";activate(k==124 ? "cueRoom.right":"cueRoom.left");return}
             if g.page == .bracket && (k==123 || k==124) {
                 keyboard="";activate("drawRound.\(clamp(g.drawRound+(k==124 ? 1:-1),0,4))");return
             }
@@ -423,7 +444,8 @@ extension Overlay {
             if k==36 || k==76 || k==49 {
                 if !keyboard.isEmpty {activate(keyboard);return}
                 switch g.page {
-                case .home:activate(g.season.resumable==nil ? "practice":"resume")
+                case .home:activate(g.season.resumable==nil ? "tour":"resume")
+                case .circuit:tourDefault()
                 case .practice:activate("train")
                 case .ranking:activate("compete")
                 case .road:activate("journey")
@@ -432,7 +454,7 @@ extension Overlay {
                 case .newWorld,.newChallenge:activate("back")
                 case .drillEnd:activate(g.active?.lastGrade?.passed==true && g.active?.drill != .solo ? "nextDrill":"undo")
                 case .frameEnd:activate("nextRound")
-                case .decision:activate("black.0")
+                case .decision:activate(g.frame?.blueDecider==true ? "blue.0":"black.0")
                 case .paused:activate("unpause")
                 default:break
                 }

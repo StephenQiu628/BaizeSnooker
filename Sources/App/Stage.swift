@@ -77,10 +77,11 @@ final class Stage:NSView {
     }
     func pulse() {
         let now=ProcessInfo.processInfo.systemUptime
-        let dt=clamp(now-stamp,0.00001,0.060); stamp=now
+        let elapsed=now-stamp
+        let dt=clamp(elapsed,0.00001,0.060); stamp=now
         guard let win=window,win.isVisible,!win.isMiniaturized else {return}
         overlay.repeatKeys(dt)
-        game.tick(dt)
+        game.tick(dt,elapsed:elapsed)
         if game.dirtyScene {
             game.dirtyScene=false
             court.setNeedsDisplay(court.bounds)

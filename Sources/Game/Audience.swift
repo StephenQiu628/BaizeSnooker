@@ -55,6 +55,10 @@ struct Audience {
         var final=f
         let ruling=final.apply(end.report,balls:end.balls,nominated:stroke.nominated,
                                freeBall:stroke.freeBall,direction:stroke.shot.direction)
+        if f.blueDecider && final.bluePots[f.turn]>f.bluePots[f.turn] {
+            responded=true
+            return .clearance
+        }
         guard ruling.penalty==0, ruling.points>0 else {return nil}
         let reaction=pot(id, pocket:pocket, from:f, report:end.report, points:ruling.points, after:final)
         responded = reaction != nil
@@ -64,6 +68,7 @@ struct Audience {
     private func pot(_ id:Int, pocket:Int, from f:Frame, report:StrokeReport, points:Int, after final:Frame) -> Appreciation? {
         let total=f.run+points
         if f.run<100 && total>=100 {return .century}
+        if (f.goldOn && total==147) || (f.target==8 && total==167) {return .clearance}
         if final.winner==f.turn && f.target==7 {
             if f.tieBreak || abs(f.scores[0]-f.scores[1])<=7 {return .decidingBlack}
             if total>=27 {return .clearance}
@@ -117,7 +122,7 @@ struct Audience {
 
     private static func hidden(_ f:Frame) -> Bool {
         let cue=f.balls[0].p
-        func on(_ b:Ball)->Bool { f.target == 0 ? b.value>1 : b.value==f.target }
+        func on(_ b:Ball)->Bool { f.target == 0 ? (2...7).contains(b.value) : b.value==f.target }
         for target in f.balls where target.id>0 && target.on && on(target) {
             let line=target.p-cue, dir=line.unit
             let blocked=f.balls.contains { b in

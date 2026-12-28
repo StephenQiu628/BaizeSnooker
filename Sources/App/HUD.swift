@@ -83,7 +83,7 @@ extension Overlay {
         var legal=true
         if let first=guide.first {
             legal=game.freeBall.map{$0==first} ?? (f.target==0 ?
-                (game.nominated.map{$0==first} ?? (Table.value(first)>1)):Table.value(first)==f.target)
+                (game.nominated.map{$0==first} ?? (2...7).contains(Table.value(first))):Table.value(first)==f.target)
         }
         let color=legal ? Ink.paper.a(0.90):Ink.warn
         if elevated,let pocket=game.suggestedPocket,
@@ -120,7 +120,7 @@ extension Overlay {
         let cueView=game.displayCamera == .cue
         if game.placing {
             let camera=game.lens(w/h)
-            if m.drill != .solo {
+            if m.drill != .solo && !f.handAnywhere {
                 let path=NSBezierPath()
                 for j in 0...60 {
                     let a=Double(j)*Double.pi/60.0
@@ -166,7 +166,7 @@ extension Overlay {
             }
         } else {
             let left=V(centerX-174,65),right=V(centerX+174,65)
-            label(m.label+"   ·   "+Tour.format(m.bestOf),centerX,24,13,Ink.paper,.semibold,.center)
+            label(m.label+"   ·   "+Tour.format(m.bestOf),centerX,24,13,Ink.paper,.semibold,.center,width:502)
             let panel=rect(centerX-251,40,502,49)
             card(panel,Ink.deep.a(0.91),8,Ink.line)
             card(rect(centerX-57,40,114,49),Ink.panel,6)
@@ -179,14 +179,29 @@ extension Overlay {
             else {dot(V(panel.maxX-18,65),3.7,Ink.gold)}
             label("\(f.scores[0])",centerX-92,64,26,Ink.paper,.number,.center)
             label("\(f.scores[1])",centerX+92,64,26,Ink.paper,.number,.center)
-            label(m.bestOf==1 ? "单局":"\(m.frames[0])  –  \(m.frames[1])",centerX,64,15,Ink.muted,.number,.center)
+            if let clock=m.clock,!f.blueDecider {
+                clockFace(m,clock)
+            } else {
+                let middle=f.blueDecider ? "蓝球决胜":m.bestOf==1 ? "单局":"\(m.frames[0])  –  \(m.frames[1])"
+                label(middle,centerX,64,15,f.blueDecider ? Ink.lit:Ink.muted,.number,.center)
+            }
             let diff=f.scores[0]-f.scores[1]
             let gap=diff==0 ? "平分":(diff>0 ? "领先 \(diff)":"落后 \(-diff)")
             let trailing=diff>0 ? 1:0
             let needed=f.snookersNeeded(by:trailing)
             let chase=needed>0 ? "   ·   "+(trailing==0 ? "你":"对手")+"约需 \(needed) 杆斯诺克":""
             let label2=f.tieBreak ? "重摆黑球":(f.missWarning ? "再次未中将判负":"单杆 \(f.run)   ·   台面 \(f.remaining)   ·   "+gap+chase)
-            label(label2,centerX,105,14,f.missWarning ? Ink.warn:Ink.paper,.medium,.center)
+            let line:String
+            if f.blueDecider {
+                line="直进蓝球   ·   \(f.bluePots[0]) – \(f.bluePots[1])   ·   各打同样杆数后决胜"
+            } else if f.target==8 {line="单杆 147    ·    再进金球得 20 分"}
+            else if f.goldOn {line=label2+"   ·   可冲 167"}
+            else if m.timed && m.clock?.started==false {line="开球后计时    ·    每杆须有球碰库或入袋"}
+            else {line=label2}
+            label(line,centerX,105,14,f.missWarning ? Ink.warn:f.goldOn || f.blueDecider ? Ink.lit:Ink.paper,.medium,.center,width:532)
+            if m.mode == .circuit {
+                button("tour.view",rect(centerX+264,40,88,39),"签表","list.bullet",.small,size:13)
+            }
         }
         if game.page == .table,cueView,game.replay==nil,m.mode == .world,
            let draw=game.season.draw {
@@ -204,13 +219,13 @@ extension Overlay {
             return
         }
         if game.placing {
-            let s=m.drill == .solo ? "拖动任意球调整球位":"点选半圆内的位置移动白球"
+            let s=m.drill == .solo ? "拖动任意球调整球位":(f.handAnywhere ? "手中球 · 可在全台空位摆放":"点选半圆内的位置移动白球")
             label(s,centerX-86,h-70,17,Ink.paper,.medium,.center)
             button("place",rect(centerX+75,h-95,181,50),"完成摆球  B","checkmark",.primary)
             return
         }
         if game.pickBall {
-            var values=f.balls.filter{ $0.on && $0.id>=16 && (f.target==0 || $0.value != f.target) }
+            var values=f.balls.filter{ $0.on && (16...21).contains($0.id) && (f.target==0 || $0.value != f.target) }
             values.sort{$0.id<$1.id}
             let bx=centerX-Double(values.count)*34
             card(rect(bx-20,h-134,Double(values.count)*68+145,114),Ink.deep.a(0.94),12,Ink.line)
@@ -272,6 +287,24 @@ extension Overlay {
             label(score,box.midX,68,13.5,Ink.paper,.semibold,.center,width:188)
         }
         tag("draw",box,"世锦赛签表")
+    }
+
+    func clockFace(_ m:Match,_ clock:ShootClock) {
+        let deciding=game.motion == .ready || game.motion == .opponent
+        let thinking=game.motion == .opponent
+            ? m.opponentTime*min(1,game.t/max(0.53,1.35/game.settings.speedAI)):0
+        let running=clock.started || game.live != nil
+        let left=max(0,clock.seconds-thinking-(game.live?.report.time ?? 0))
+        let seconds=Int(ceil(left))
+        let shot=max(0,clock.shot-thinking)
+        let urgent=seconds<=30 || (deciding && shot<=3)
+        let tint=urgent ? Ink.warn:Ink.lit
+        label(String(format:"%d:%02d",seconds/60,seconds%60),centerX,54,18,tint,.number,.center)
+        let text=deciding && running ? String(format:"本杆  %.1f 秒",shot):(!running ? "等待开球":left==0 ? "最后一杆":"走球中")
+        label(text,centerX,75,12.5,urgent ? tint:Ink.paper,.number,.center)
+        if deciding && running {
+            card(rect(centerX-50,85,100*shot/clock.allowance,2),tint,1)
+        }
     }
 
     func speedName(_ s:Double)->String {String(format:s == 1.75 ? "%.2f×":"%.0f×",s)}

@@ -2,6 +2,7 @@ import Foundation
 import simd
 
 enum Page:Equatable {
+    case circuit, cueRoom, lag
     case players, bracket, newWorld, newChallenge, study
     case home, practice, ranking, road, table, paused, settings, help, history, standings, report, warning, decision, drillEnd, frameEnd
 }
@@ -37,6 +38,16 @@ final class Play {
     var backTo:Page = .home
     var lastMenu:Page = .home
     let portraits:PortraitBank
+    var tour=TourBrowser()
+    var roomSelection=0
+    var roomConfirm:Int?
+    var fitting:CueTrial?
+    var onTrial:CueTrial? {page == .cueRoom ? fitting:nil}
+    var cueDetail=false
+    var cueFocus=0.72
+    let cueAlbum:CueAlbum
+    var lagTime=0.0
+    var lagPower=OpeningLag.suggestedPower
     var selectedPro=16
     var playerSource:Page = .home
     var bracketSource:Page = .road
@@ -82,7 +93,7 @@ final class Play {
     var showGuide:Bool {settings.guideOn && escapeGuide != .hidden}
     var suggestedPocket:Int? {
         guard ready,showGuide,let id=aiming,let m=active,!m.frame.mustKeepPink,
-              m.drill == nil || m.drill == .solo || m.drill == .lineup || m.drill == .colours,
+              m.drill == nil || m.drill == .solo || m.drill == .lineup || m.drill == .colours || m.drill == .golden || m.drill == .rail,
               let choice=aimOrder.first(where:{$0.id==id}),let pocket=choice.pocket,
               nominated == nil || nominated == id else {return nil}
         let delta=m.frame.balls[id].p-m.frame.balls[0].p
@@ -98,7 +109,17 @@ final class Play {
     var replay:History?
     var replayReturn:Page = .table
     var quick=false
-    var cueOrientation=simd_quatd(angle:0.45,axis:simd_normalize(P3(1,1,1)))
+    private var matchOrientation=simd_quatd(angle:0.45,axis:simd_normalize(P3(1,1,1)))
+    var cueOrientation:simd_quatd {onTrial?.orientation ?? matchOrientation}
+    static func rollMarker(_ orientation:inout simd_quatd,ball b:Ball) {
+        guard b.on else {return}
+        let axis=P3(-b.roll.y,b.roll.x,b.side)
+        let mag=simd_length(axis)
+        if mag>0.00001 {
+            let rotation=simd_quatd(angle:mag*Physics.step/Table.r,axis:axis/mag)
+            orientation=simd_normalize(rotation*orientation)
+        }
+    }
     var falls:[Int:Sink]=[:]
     var status=""
     var statusTime=0.0
@@ -111,26 +132,29 @@ final class Play {
     var delayedSeed:UInt64?
     var returnCamera:Camera = .cue
     var snookered=false
-    var frame:Frame? { replay?.frame ?? active?.frame }
+    var frame:Frame? { onTrial?.layout ?? replay?.frame ?? active?.frame }
     var cpu:Bool {replay == nil && (active?.cpuTurn ?? false)}
     var ready:Bool {page == .table && motion == .ready && !cpu && !placing && !pickBall && frame?.winner == nil && replay==nil}
     var canReplay:Bool { (page == .frameEnd || page == .drillEnd || page == .paused || ready) && active?.memo != nil && replay == nil && motion == .ready }
     var canUndo:Bool {active?.isPractice == true && active?.memo != nil && (motion == .ready || page == .drillEnd) && replay==nil}
     var displayCamera:Camera {
-        if placing {return .overhead}
+        if placing || page == .lag {return .overhead}
         if replay != nil {return camera}
         if camera == .cue && !switched && (cpu || (motion == .travel || motion == .resting) && settings.automaticCut && playerViewTime>1.05) {return .tv}
         return camera
     }
     var showTable:Bool {
+        if onTrial != nil {return true}
         if active == nil {return false}
         switch page {
-        case .table,.paused,.frameEnd,.drillEnd,.warning,.decision,.study:return true
+        case .table,.paused,.frameEnd,.drillEnd,.warning,.decision,.study,.lag:return true
         case .settings,.help:return backTo == .paused
         default:return false
         }
     }
     var currentBalls:[Ball] {
+        if let onTrial {return onTrial.balls}
+        if page == .lag {return lagBalls}
         if showTable {return live?.balls ?? frame?.balls ?? Table.rack()}
         return Table.rack()
     }
@@ -147,8 +171,10 @@ final class Play {
     }
     var activeShot:Shot {strike?.shot ?? plan?.shot ?? shot}
     var visibleCue:CuePose? {
-        guard showTable,!placing,frame?.winner==nil,frame?.balls[0].on==true else {return nil}
+        if let onTrial {return onTrial.pose}
+        guard showTable,page != .lag,!placing,frame?.winner==nil,frame?.balls[0].on==true else {return nil}
         let s=activeShot
+        var impactTime:Double?
         var d=0.021
         switch motion {
         case .ready:
@@ -157,23 +183,22 @@ final class Play {
             if plan==nil {return nil}
             d+=0.028*(1-cos(t*15))
         case .windup:
-            let distance=0.034+0.204*s.power
-            let draw=windTime-0.119
-            if t<draw { d+=distance*(0.5-0.5*cos(.pi*t/draw)) }
-            else {
-                let k=clamp((t-draw)/0.119,0,1)
-                d=(distance+0.021)*(1-k*k)
-            }
+            d=CuePose.backswing(s,time:t,duration:windTime)
         case .travel:
-            let follow = min(0.13,s.speed*0.050)
-            d = -follow*min(1,t/0.09) + pow(max(0,t-0.23)*1.68,2)
-            if t>0.91 || displayCamera != .cue && t>0.12 {return nil}
+            // Follow-through and flex share the ball solver's timebase, even
+            // during AI fast-forward and when watching a previous stroke.
+            let elapsed=live?.report.time ?? t
+            impactTime=elapsed
+            d=CuePose.follow(s,time:elapsed)
+            if elapsed>0.91 || displayCamera != .cue && elapsed>(s.power>0.5 ? 0.26:0.12) {return nil}
         case .resting:return nil
         }
-        return CuePose(shot:s,withdrawal:d)
+        return CuePose(shot:s,withdrawal:d,impactTime:impactTime)
     }
     var windTime:Double { (pull != nil ? 0.119:0.39) + (pull==nil ? 0.16*activeShot.power:0) }
     func lens(_ aspect:Double) -> Lens {
+        if let onTrial {return onTrial.lens(aspect,finish:roomSelection)}
+        if page == .lag {return .overhead(aspect:aspect,padding:0.62)}
         guard showTable,let f=frame else {
             var l=Lens.portrait(aspect:aspect,phase:page == .home ? 0:0.72)
             l.style=0.3
@@ -185,12 +210,14 @@ final class Play {
         case .overhead:l = .overhead(aspect:aspect,padding:0.70)
         case .tv:l = .broadcast(aspect:aspect)
         }
-        l.style = active?.mode == .world ? 1:0
+        l.style = active?.mode == .world || active?.event?.id=="world" ? 1:0
+        l.cueStyle=(replay?.frame.turn ?? frame?.turn)==0 ? collection.equipped:0
         return l
     }
     init(journal:Journal, root:URL) {
         self.journal=journal
         self.portraits=PortraitBank(root:root)
+        self.cueAlbum=CueAlbum(root:root)
         self.audio=MatchAudio(root:root)
         #if !UI_TEST
         setPlayerName(UserDefaults.standard.string(forKey:Self.nameKey) ?? "")
@@ -212,6 +239,7 @@ final class Play {
         refresh()
     }
     func remember() {
+        if page == .lag || page == .decision {journal.save();return}
         if replay==nil {active?.savedCamera=camera}
         if motion == .ready && !cpu && active?.frame.winner==nil && replay==nil && active?.lastGrade==nil {
             active?.draft=shot;active?.draftColor=nominated;active?.draftFree=freeBall;active?.draftTarget=aiming
@@ -219,6 +247,10 @@ final class Play {
         journal.save()
     }
     func start(_ mode:GameMode,drill:Drill?=nil,fresh:Bool=false) {
+        if mode == .circuit {
+            if let match=season.enterEvent() {begin(match)}
+            return
+        }
         let next:Match
         if !fresh,let saved=season[mode],!saved.done,
            drill==nil || (saved.drill == drill && saved.lastGrade==nil) {next=saved}
@@ -248,9 +280,10 @@ final class Play {
         status="";statusTime=0
         if m.lastGrade != nil {switchPage(.drillEnd);return}
         if m.frame.winner != nil {switchPage(.frameEnd);return}
+        if prepareLag(m) {return}
         if m.frame.blackChoice == 0 && !m.isPractice {switchPage(.decision);return}
         if let choice=m.frame.blackChoice {m.frame.chooseBlack(choice)}
-        if m.cpuTurn && m.frame.computerWouldConcede {
+        if m.cpuTurn && m.clock==nil && m.frame.target != 8 && m.frame.computerWouldConcede {
             m.frame.concede(1);m.finishFrame();season.recordMatch(m);journal.save()
             referee.frameWon(0,pro:m.rival.proID,done:m.done,option:settings.refereeMode,volume:settings.soundLevel)
             switchPage(.frameEnd);return
@@ -272,11 +305,11 @@ final class Play {
         }
         if m.cpuTurn {
             motion = .opponent
-            let f=m.frame, s=m.sequence, rival=m.rival
+            let f=m.frame, s=m.sequence, rival=m.rival, secondsLeft=m.clock?.seconds
             delayedSeed=s
             DispatchQueue.global(qos:.userInitiated).async { [weak self] in
                 let decision=Opponent.decision(frame:f,skill:rival.skill,style:rival.style,seed:s,
-                                               profile:rival.proID.flatMap{Pro.byID($0)?.profile})
+                                               profile:rival.proID.flatMap{Pro.byID($0)?.profile},secondsLeft:secondsLeft)
                 DispatchQueue.main.async { [weak self] in
                     guard let self,self.delayedSeed==s,self.active===m,self.motion == .opponent else {return}
                     let plan=decision.plan
@@ -337,7 +370,7 @@ final class Play {
     func assign(_ id:Int?) {
         guard let f=frame,let m=active,!cpu,motion == .ready else {return}
         if let i=id {
-            guard f.balls.indices.contains(i),i>=16,f.balls[i].on,
+            guard f.balls.indices.contains(i),(16...21).contains(i),f.balls[i].on,
                   f.target==0 || f.freeBallAvailable && f.balls[i].value != f.target else {return}
             if f.target==0 {nominated=i} else {freeBall=i}
             pickBall=false
@@ -435,7 +468,7 @@ final class Play {
         guard motion != .ready || replay != nil else {return}
         quick=true
         if motion == .opponent {
-            if let plan {beginAI(plan)}
+            if let plan {beginAI(plan);if motion != .windup {return}}
             else {return}
         }
         if motion == .windup {hit()}
@@ -444,6 +477,7 @@ final class Play {
     }
     private func beginAI(_ plan:Plan) {
         guard let m=active else {return}
+        if handleClock(m.opponentTime) {return}
         commit(Stroke(shot:plan.shot,nominated:m.frame.target==0 ? plan.ball:nil,
                       freeBall:plan.freeBall,tactic:plan.tactic,
                       choice:ShotChoice(id:plan.ball,pocket:plan.pocket,seeksCover:seeksCover),insight:insight))
@@ -470,11 +504,33 @@ final class Play {
         turn()
         remember()
     }
-    func tick(_ dt:Double) {
+    @discardableResult private func handleClock(_ dt:Double)->Bool {
+        guard let m=active,m.timed,replay==nil else {return false}
+        let player=m.frame.turn
+        let prior=m.clock?.shot ?? 0
+        guard let limit=m.spendTime(dt,nominated:nominated) else {
+            if Int(ceil(prior*10)) != Int(ceil((m.clock?.shot ?? 0)*10)) {refresh(false)}
+            return false
+        }
+        season.recordMatch(m)
+        referee.timeCall(limit,after:m.frame,side:player,pro:m.rival.proID,option:settings.refereeMode,volume:settings.soundLevel)
+        turn();remember()
+        if page == .table {notice(limit.message,3.6)}
+        return true
+    }
+    func tick(_ dt:Double,elapsed:Double?=nil) {
+        if let onTrial {
+            if onTrial.time != nil {onTrial.step(dt,audio:audio);refresh()}
+            return
+        }
+        if page == .lag {tickLag(dt);return}
         if page == .study { advanceReview(dt);return }
         guard page == .table else {return}
         if statusTime>0 {statusTime-=dt;if statusTime<=0 {status="";refresh(false)}}
-        guard motion != .ready else {return}
+        if motion == .ready {
+            if !cpu {handleClock(elapsed ?? dt)}
+            return
+        }
         let pace=cpu ? settings.speedAI:1
         t+=dt
         switch motion {
@@ -485,7 +541,7 @@ final class Play {
             }
             if let plan, t>max(0.53,1.35/pace) || quick {
                 beginAI(plan)
-                if quick {skip()}
+                if quick && motion == .windup {skip()}
             }
         case .windup:
             if t>=windTime {hit()}
@@ -496,14 +552,7 @@ final class Play {
             var loudest:Impact?
             while remainder>=Physics.step && live?.settled==false {
                 remainder-=Physics.step
-                if let b=live?.balls[0],b.on {
-                    let axis=P3(-b.roll.y,b.roll.x,b.side)
-                    let mag=simd_length(axis)
-                    if mag>0.00001 {
-                        let rotation=simd_quatd(angle:mag*Physics.step/Table.r,axis:axis/mag)
-                        cueOrientation=simd_normalize(rotation*cueOrientation)
-                    }
-                }
+                if let b=live?.balls[0] {Self.rollMarker(&matchOrientation,ball:b)}
                 live?.tick()
                 guard let sim=live else {break}
                 if !sim.events.isEmpty,replay==nil,let m=active,let strike {
@@ -548,7 +597,7 @@ final class Play {
         switchPage(menu)
     }
     func concede() {
-        guard let m=active,!m.isPractice,!m.done,m.frame.winner == nil else {return}
+        guard let m=active,m.canConcede else {return}
         if motion != .ready && motion != .opponent {skip()}
         if m.frame.winner != nil {return}
         clearMotion()

@@ -7,7 +7,7 @@ extension Overlay {
         fade(area,[Ink.deep.a(0.52),Ink.deep.a(0.02),Ink.deep.a(0),Ink.deep.a(0.83)],
              vertical:true,stops:[0,0.24,0.7,1])
         let x = max(84,(w-1080)*0.5)
-        let y = centerY-206
+        let y = centerY-237
         button("help",rect(w-272,37,123,39),"操作指南","keyboard",.link,size:15)
         button("settings",rect(w-142,37,94,39),"设置","gearshape",.link,size:15)
         label("巅峰斯诺克",x-5,y,65,Ink.paper,.serif,spacing:2)
@@ -19,12 +19,13 @@ extension Overlay {
         var entries:[(String,String,String,String)]=[]
         if let m=pending {entries.append(("resume","继续对局",m.label,"play.fill"))}
         entries += [
+            ("tour","职业赛季",game.season.circuit?.event.title ?? "2026 / 27 · 开启生涯","calendar"),
             ("practice","单人练习",pending==nil ? "\(Drill.allCases.count) 项训练":"\(career.completedDrills.count) / \(Drill.allCases.count)","scope"),
             ("ranking","排名赛",game.season.ranking?.done == false ? "对局中":"单局决胜","chart.bar.xaxis"),
             ("road","大师之路",game.season.journey?.done == false ? "对局中":career.worldReady ? "世锦赛":"世锦赛 · 2026","trophy"),
             ("players","名将约战",game.season.exhibition?.done == false ? "对局中":"32 人球员库","person.2.fill")
         ]
-        let width=356.0
+        let width=382.0
         var rowY = y + (pending==nil ? 134:112)
         for (i,e) in entries.enumerated() {
             let hot=hover==e.0 || keyboard==e.0
@@ -39,22 +40,35 @@ extension Overlay {
             }
             icon(e.3,V(rect.minX+31,rect.midY),20,tint)
             label(e.1,rect.minX+59,rect.midY,20,tint,.semibold)
-            label(e.2,rect.maxX-53,rect.midY+1,14,first ? Ink.deep.a(0.75):Ink.muted,.medium,.right,width:133)
+            label(e.2,rect.maxX-53,rect.midY+1,14,first ? Ink.deep.a(0.75):Ink.muted,.medium,.right,width:151)
             icon(first ? "arrow.right":"chevron.right",V(rect.maxX-26+(hot ? 3:0),rect.midY),first ? 20:15,tint)
             tag(e.0,rect,e.1)
             rowY += first ? 72:60
         }
         let foot=h-60
-        let b=rect(x-13,foot-23,349,46)
-        if hover=="history" {card(b,Ink.paper.a(0.08),7)}
-        label("本地排名",x,foot,14,Ink.muted,.medium)
-        label("#\(career.rank)",x+72,foot-1,19,Ink.paper,.number)
-        stroke(x+123,foot-8,0,16,Ink.line)
-        label("\(career.rating) 积分",x+145,foot,15,Ink.paper,.medium)
-        stroke(x+227,foot-8,0,16,Ink.line)
-        label("生涯记录",x+250,foot,14,Ink.gold,.semibold)
-        icon("chevron.right",V(x+321,foot),12,Ink.gold)
-        tag("history",b,"生涯记录")
+        if let circuit=game.season.circuit {
+            let rank=(circuit.rankings().firstIndex(where:{$0.id==0}) ?? 32)+1
+            let box=rect(x-11,foot-23,270,46)
+            if hover=="tour.me" {card(box,Ink.paper.a(0.08),7)}
+            label("单季榜",x,foot,14,Ink.muted,.medium)
+            label("#\(rank)",x+59,foot-1,19,Ink.paper,.number)
+            stroke(x+111,foot-8,0,16,Ink.line)
+            label("余额",x+127,foot,14,Ink.muted,.medium)
+            label(sterling(circuit.wallet),x+165,foot,15,Ink.paper,.number,width:86)
+            tag("tour.me",box,"查看我的赛季")
+            button("history",rect(x+268,foot-23,107,46),"生涯记录","clock",.link,size:14)
+        } else {
+            let b=rect(x-13,foot-23,349,46)
+            if hover=="history" {card(b,Ink.paper.a(0.08),7)}
+            label("本地排名",x,foot,14,Ink.muted,.medium)
+            label("#\(career.rank)",x+72,foot-1,19,Ink.paper,.number)
+            stroke(x+123,foot-8,0,16,Ink.line)
+            label("\(career.rating) 积分",x+145,foot,15,Ink.paper,.medium)
+            stroke(x+227,foot-8,0,16,Ink.line)
+            label("生涯记录",x+250,foot,14,Ink.gold,.semibold)
+            icon("chevron.right",V(x+321,foot),12,Ink.gold)
+            tag("history",b,"生涯记录")
+        }
     }
     func lessons() {
         heading("单人练习",trailing:"已完成  \(career.completedDrills.count) / \(Drill.allCases.count)")
